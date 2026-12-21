@@ -210,7 +210,7 @@ public sealed class CameraService : IDisposable
                     }
 
                     var fps = s.MeasuredFps;
-                    var dropped = s.DroppedFrames > 0 ? $", dropped {s.DroppedFrames}" : "";
+                    var dropped = s.DroppedFrames > 0 ? $", dropped {s.DroppedFrames} in last 5s" : "";
                     return fps >= 1 ? $"{name}✓ {fps:0}fps{dropped}" : $"{name}✓";
                 }
 
@@ -242,9 +242,9 @@ public sealed class CameraService : IDisposable
         }
 
         var (index, name) = resolved.Value;
-        if (name is not null && !string.Equals(name, deviceId, StringComparison.OrdinalIgnoreCase) && int.TryParse(deviceId, out _))
+        if (name is not null && !string.Equals(name, deviceId.Trim(), StringComparison.OrdinalIgnoreCase))
         {
-            _state?.LogAction($"cam:{role}:index {deviceId} -> \"{name}\" (index {index})");
+            _state?.LogAction($"cam:{role}:device \"{deviceId}\" -> \"{name}\" (index {index})");
         }
 
         var session = new CameraCaptureSession(

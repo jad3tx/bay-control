@@ -19,8 +19,13 @@ public sealed class CameraCaptureSession : IDisposable
 
     private readonly int _index;
     private readonly string? _deviceName;
+    private readonly object _ffmpegGate = new();
     private Process? _ffmpeg;
+    private readonly object _dropGate = new();
     private long _droppedFrames;
+    private long _droppedWindowStartTicks;
+    private long _lastDropTicks;
+    private const double DropWindowSeconds = 5;
     private readonly int _width;
     private readonly int _height;
     private readonly int _fps;
@@ -40,7 +45,43 @@ public sealed class CameraCaptureSession : IDisposable
     public string? LastError { get; private set; }
     public string? BackendName { get; private set; }
     public long FramesCaptured => Interlocked.Read(ref _framesCaptured);
-    public long DroppedFrames => Interlocked.Read(ref _droppedFrames);
+    /// <summary>
+    /// Frames dropped from the encode queue during the latest 5-second window.
+    /// Returns 0 once no frame has been dropped for 5 seconds, so the status shows current drops.
+    /// </summary>
+    public long DroppedFrames
+    {
+        get
+        {
+            lock (_dropGate)
+            {
+                if (_lastDropTicks == 0 ||
+                    (DateTime.UtcNow.Ticks - _lastDropTicks) > TimeSpan.FromSeconds(DropWindowSeconds).Ticks)
+                {
+                    return 0;
+                }
+
+                return _droppedFrames;
+            }
+        }
+    }
+
+    private void RecordDroppedFrame()
+    {
+        var now = DateTime.UtcNow.Ticks;
+        lock (_dropGate)
+        {
+            if (_droppedWindowStartTicks == 0 ||
+                now - _droppedWindowStartTicks > TimeSpan.FromSeconds(DropWindowSeconds).Ticks)
+            {
+                _droppedWindowStartTicks = now;
+                _droppedFrames = 0;
+            }
+
+            _droppedFrames++;
+            _lastDropTicks = now;
+        }
+    }
     public double MeasuredFps => Volatile.Read(ref _measuredFps);
     public DateTimeOffset? LastFrameUtc
     {
@@ -79,6 +120,12 @@ public sealed class CameraCaptureSession : IDisposable
         Stop();
         Interlocked.Exchange(ref _framesCaptured, 0);
         Interlocked.Exchange(ref _lastFrameTicks, 0);
+        lock (_dropGate)
+        {
+            _droppedFrames = 0;
+            _droppedWindowStartTicks = 0;
+            _lastDropTicks = 0;
+        }
         Volatile.Write(ref _measuredFps, 0);
         BackendName = null;
         LastError = null;
@@ -118,7 +165,14 @@ public sealed class CameraCaptureSession : IDisposable
 
     private void StopFfmpeg()
     {
-        var proc = _ffmpeg;
+        lock (_ffmpegGate)
+        {
+            KillProcess(_ffmpeg);
+        }
+    }
+
+    private static void KillProcess(Process? proc)
+    {
         if (proc is null)
         {
             return;
@@ -133,7 +187,7 @@ public sealed class CameraCaptureSession : IDisposable
         }
         catch
         {
-            // already exited
+            // already exited or disposed
         }
     }
 
@@ -187,7 +241,20 @@ public sealed class CameraCaptureSession : IDisposable
                 return false;
             }
 
-            _ffmpeg = proc;
+            lock (_ffmpegGate)
+            {
+                // Stop() may have run after Process.Start() and before this assignment.
+                // If this session is already stopping, do not publish the process; kill it instead.
+                if (ct.IsCancellationRequested)
+                {
+                    KillProcess(proc);
+                }
+                else
+                {
+                    _ffmpeg = proc;
+                }
+            }
+
             proc.ErrorDataReceived += (_, e) =>
             {
                 if (e.Data is null)
@@ -334,23 +401,25 @@ public sealed class CameraCaptureSession : IDisposable
         {
             if (proc is not null)
             {
-                try
+                lock (_ffmpegGate)
                 {
-                    if (!proc.HasExited)
+                    KillProcess(proc);
+
+                    // Only clear the shared reference if it still belongs to this process,
+                    // so a later capture's process is not dropped.
+                    if (ReferenceEquals(_ffmpeg, proc))
                     {
-                        proc.Kill(entireProcessTree: true);
+                        _ffmpeg = null;
                     }
-                }
-                catch
-                {
-                    // ignore
                 }
 
                 try { proc.WaitForExit(1000); } catch { /* ignore */ }
-                proc.Dispose();
-            }
 
-            _ffmpeg = null;
+                lock (_ffmpegGate)
+                {
+                    proc.Dispose();
+                }
+            }
             if (!ct.IsCancellationRequested)
             {
                 IsRunning = false;
@@ -376,7 +445,7 @@ public sealed class CameraCaptureSession : IDisposable
             },
             dropped =>
             {
-                Interlocked.Increment(ref _droppedFrames);
+                RecordDroppedFrame();
                 dropped.Frame.Dispose();
             });
 
