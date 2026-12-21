@@ -62,6 +62,13 @@ public class ClipEncoderTests
         {
             Assert.True(File.Exists(output));
             Assert.True(new FileInfo(output).Length > 256);
+
+            using var reader = new VideoCapture(output);
+            Assert.True(reader.IsOpened());
+            var encodedFps = reader.Get(VideoCaptureProperties.Fps);
+            var encodedFrames = reader.Get(VideoCaptureProperties.FrameCount);
+            Assert.InRange(encodedFps, 149, 151);
+            Assert.InRange(encodedFrames, 29, 30);
         }
         finally
         {

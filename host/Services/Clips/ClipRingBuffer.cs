@@ -35,6 +35,16 @@ public sealed class ClipRingBuffer : IDisposable
         }
     }
 
+    /// <summary>Stores an already-compressed JPEG frame without decoding or re-encoding it.</summary>
+    public void AddJpeg(byte[] jpeg, DateTimeOffset timestamp, int width, int height)
+    {
+        lock (_gate)
+        {
+            _frames.AddLast(new FrameItem(timestamp, jpeg, width, height));
+            TrimUnlocked(timestamp);
+        }
+    }
+
     public IReadOnlyList<FrameItem> Snapshot(DateTimeOffset from, DateTimeOffset to)
     {
         lock (_gate)

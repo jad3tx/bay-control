@@ -39,7 +39,9 @@ public sealed class DashboardForm : Form
     private readonly NumericUpDown _portBox;
     private readonly ComboBox _testAction;
     private readonly System.Windows.Forms.Timer _refreshTimer;
-
+    private TableLayoutPanel _root = null!;
+    private FlowLayoutPanel _leftColumn = null!;
+    private Panel _logPanel = null!;
     public DashboardForm(
         PairingService pairing,
         AppState state,
@@ -67,11 +69,14 @@ public sealed class DashboardForm : Form
         _clipStore = clipStore;
 
         Text = "Bay Control";
-        Width = 560;
-        Height = 1018;
+        Width = 1650;
+        Height = 1450;
+        MinimumSize = new Size(640, 480);
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
+        MinimizeBox = true;
+        SizeGripStyle = SizeGripStyle.Show;
         BackColor = Color.FromArgb(18, 42, 28);
         ForeColor = Color.FromArgb(232, 240, 230);
         Font = new Font("Segoe UI", 10f);
@@ -426,50 +431,99 @@ public sealed class DashboardForm : Form
             BorderStyle = BorderStyle.FixedSingle
         };
 
-        Controls.Add(title);
-        Controls.Add(subtitle);
-        Controls.Add(_qr);
-        Controls.Add(_urlLabel);
-        Controls.Add(_pinLabel);
-        Controls.Add(_statusLabel);
-        Controls.Add(_healthLabel);
-        Controls.Add(_novaLabel);
-        Controls.Add(_lastShotLabel);
-        Controls.Add(_autostart);
-        Controls.Add(_pauseRemote);
-        Controls.Add(_novaEnabled);
-        Controls.Add(portLabel);
-        Controls.Add(_portBox);
-        Controls.Add(savePortBtn);
-        Controls.Add(novaHostLabel);
-        Controls.Add(_novaHost);
-        Controls.Add(saveNovaBtn);
-        Controls.Add(_clipsEnabled);
-        Controls.Add(_clipsLabel);
-        Controls.Add(faceLabel);
-        Controls.Add(_faceOnCam);
-        Controls.Add(dtlLabel);
-        Controls.Add(_dtlCam);
-        Controls.Add(resLabel);
-        Controls.Add(_clipRes);
-        Controls.Add(fpsLabel);
-        Controls.Add(_clipFps);
-        Controls.Add(saveCamsBtn);
-        Controls.Add(refreshCamsBtn);
-        Controls.Add(testClipBtn);
-        Controls.Add(openClipsBtn);
-        Controls.Add(copyBtn);
-        Controls.Add(openBtn);
-        Controls.Add(firewallBtn);
-        Controls.Add(helpBtn);
-        Controls.Add(profilesBtn);
-        Controls.Add(regenBtn);
-        Controls.Add(bookmarkBtn);
-        Controls.Add(testLabel);
-        Controls.Add(_testAction);
-        Controls.Add(testBtn);
-        Controls.Add(simShotBtn);
-        Controls.Add(_log);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScroll = false;
+
+        foreach (var label in new[] { subtitle, _urlLabel, _pinLabel, _statusLabel, _healthLabel, _novaLabel, _lastShotLabel, _clipsLabel, portLabel, novaHostLabel, faceLabel, dtlLabel, resLabel, fpsLabel, testLabel })
+        {
+            label.AutoSize = true;
+            label.MaximumSize = Size.Empty;
+            label.Margin = new Padding(3, 6, 8, 3);
+        }
+
+        foreach (var box in new Control[] { _autostart, _pauseRemote, _novaEnabled, _clipsEnabled, _portBox, _novaHost, _faceOnCam, _dtlCam, _clipRes, _clipFps, _testAction })
+        {
+            box.Margin = new Padding(3, 5, 10, 3);
+        }
+
+        _urlLabel.MaximumSize = new Size(620, 0);
+        _novaHost.Width = 220;
+        _faceOnCam.Width = 300;
+        _dtlCam.Width = 300;
+        _clipRes.Width = 150;
+        _testAction.Width = 240;
+        _qr.Margin = new Padding(3, 3, 16, 3);
+        _qr.Size = new Size(170, 170);
+
+        foreach (var button in new[] { savePortBtn, saveNovaBtn, saveCamsBtn, refreshCamsBtn, testClipBtn, openClipsBtn, copyBtn, openBtn, firewallBtn, helpBtn, profilesBtn, regenBtn, bookmarkBtn, testBtn, simShotBtn })
+        {
+            button.AutoSize = true;
+            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            button.Padding = new Padding(10, 4, 10, 4);
+            button.MinimumSize = new Size(0, 34);
+            button.Margin = new Padding(3, 4, 5, 4);
+        }
+
+        _leftColumn = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            Padding = new Padding(16, 10, 8, 10),
+            Margin = Padding.Empty
+        };
+
+        var pairingDetails = Stack(title, subtitle, _urlLabel, _pinLabel, _statusLabel, _healthLabel, _novaLabel);
+        pairingDetails.Margin = new Padding(0, 4, 0, 0);
+        _leftColumn.Controls.Add(Row(_qr, pairingDetails));
+        _leftColumn.Controls.Add(_lastShotLabel);
+        _leftColumn.Controls.Add(Row(_autostart, _pauseRemote, _novaEnabled));
+        _leftColumn.Controls.Add(Row(portLabel, _portBox, savePortBtn));
+        _leftColumn.Controls.Add(Row(novaHostLabel, _novaHost, saveNovaBtn));
+        _leftColumn.Controls.Add(Row(_clipsEnabled, _clipsLabel));
+        _leftColumn.Controls.Add(Row(faceLabel, _faceOnCam));
+        _leftColumn.Controls.Add(Row(dtlLabel, _dtlCam));
+        _leftColumn.Controls.Add(Row(resLabel, _clipRes, fpsLabel, _clipFps));
+        _leftColumn.Controls.Add(Row(saveCamsBtn, refreshCamsBtn, testClipBtn, openClipsBtn));
+        _leftColumn.Controls.Add(Row(copyBtn, openBtn, firewallBtn, helpBtn));
+        _leftColumn.Controls.Add(Row(profilesBtn, regenBtn, bookmarkBtn));
+        _leftColumn.Controls.Add(testLabel);
+        _leftColumn.Controls.Add(Row(_testAction, testBtn, simShotBtn));
+
+        var logTitle = new Label
+        {
+            Text = "Activity log",
+            AutoSize = true,
+            Dock = DockStyle.Top,
+            Font = new Font("Segoe UI Semibold", 12f),
+            Padding = new Padding(0, 0, 0, 6)
+        };
+        _log.Dock = DockStyle.Fill;
+        _log.IntegralHeight = false;
+        _logPanel = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(8, 16, 16, 16),
+            Margin = Padding.Empty,
+            MinimumSize = new Size(260, 220)
+        };
+        _logPanel.Controls.Add(_log);
+        _logPanel.Controls.Add(logTitle);
+
+        _root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 2,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        _root.Controls.Add(_leftColumn, 0, 0);
+        _root.Controls.Add(_logPanel, 1, 0);
+        Controls.Add(_root);
 
         _tray = new NotifyIcon
         {
@@ -510,12 +564,35 @@ public sealed class DashboardForm : Form
             }
         };
 
+        _faceOnCam.DropDownWidth = 420;
+        _dtlCam.DropDownWidth = 420;
+        _faceOnCam.IntegralHeight = false;
+        _dtlCam.IntegralHeight = false;
+
+        Load += (_, _) =>
+        {
+            FitToScreen();
+            ApplyLayout();
+        };
+
         Resize += (_, _) =>
         {
             if (WindowState == FormWindowState.Minimized)
             {
                 Hide();
                 ShowInTaskbar = false;
+                return;
+            }
+
+            ApplyLayout();
+        };
+
+        ResizeEnd += (_, _) => SaveWindowSize();
+        SizeChanged += (_, _) =>
+        {
+            if (WindowState == FormWindowState.Maximized)
+            {
+                ApplyLayout();
             }
         };
 
@@ -609,11 +686,138 @@ public sealed class DashboardForm : Form
 
         _clipsLabel.Text = $"Clips: {_cameras.StatusSummary()} · {_clipStore.List(200).Count} saved";
 
-        _log.Items.Clear();
-        foreach (var line in _state.RecentActions.Reverse())
+        var lines = _state.RecentActions.Reverse().Select(x => x.ToString()).ToList();
+        var unchanged = lines.Count == _log.Items.Count;
+        if (unchanged)
         {
-            _log.Items.Add(line);
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (!Equals(_log.Items[i], lines[i]))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
         }
+
+        if (!unchanged)
+        {
+            var top = _log.TopIndex;
+            var selected = _log.SelectedIndex;
+            _log.BeginUpdate();
+            _log.Items.Clear();
+            foreach (var line in lines)
+            {
+                _log.Items.Add(line);
+            }
+
+            if (selected >= 0 && selected < _log.Items.Count)
+            {
+                _log.SelectedIndex = selected;
+            }
+
+            if (top > 0 && top < _log.Items.Count)
+            {
+                _log.TopIndex = top;
+            }
+
+            _log.EndUpdate();
+        }
+
+        _log.HorizontalScrollbar = true;
+    }
+
+    private int Px(int logical) => (int)Math.Round(logical * DeviceDpi / 96.0);
+
+    private void FitToScreen()
+    {
+        var area = Screen.FromControl(this).WorkingArea;
+        var width = _settings.Current.DashboardWidth > 0 ? _settings.Current.DashboardWidth : Width;
+        var height = _settings.Current.DashboardHeight > 0 ? _settings.Current.DashboardHeight : Height;
+        width = Math.Clamp(width, Math.Min(MinimumSize.Width, area.Width), Math.Max(MinimumSize.Width, area.Width - Px(24)));
+        height = Math.Clamp(height, Math.Min(MinimumSize.Height, area.Height), Math.Max(MinimumSize.Height, area.Height - Px(24)));
+        Size = new Size(width, height);
+        Location = new Point(
+            area.Left + Math.Max(0, (area.Width - width) / 2),
+            area.Top + Math.Max(0, (area.Height - height) / 2));
+    }
+
+    private void SaveWindowSize()
+    {
+        if (WindowState != FormWindowState.Normal || !Visible)
+        {
+            return;
+        }
+
+        if (_settings.Current.DashboardWidth == Width && _settings.Current.DashboardHeight == Height)
+        {
+            return;
+        }
+
+        _settings.Current.DashboardWidth = Width;
+        _settings.Current.DashboardHeight = Height;
+        _settings.Save();
+    }
+
+    private void ApplyLayout()
+    {
+        if (_log is null || WindowState == FormWindowState.Minimized)
+        {
+            return;
+        }
+
+        if (_root is null)
+        {
+            return;
+        }
+
+        var clientWidth = ClientSize.Width;
+        var twoColumn = clientWidth >= Px(880);
+        var leftWidth = twoColumn
+            ? Math.Min(Px(780), Math.Max(Px(560), (int)(clientWidth * 0.62)))
+            : clientWidth;
+
+        _root.SuspendLayout();
+        _root.ColumnStyles.Clear();
+        _root.RowStyles.Clear();
+
+        if (twoColumn)
+        {
+            _root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, leftWidth));
+            _root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+            _root.SetCellPosition(_logPanel, new TableLayoutPanelCellPosition(1, 0));
+            _root.SetRowSpan(_leftColumn, 2);
+        }
+        else
+        {
+            _root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
+            _root.RowStyles.Add(new RowStyle(SizeType.Percent, 65));
+            _root.RowStyles.Add(new RowStyle(SizeType.Percent, 35));
+            _root.SetRowSpan(_leftColumn, 1);
+            _root.SetCellPosition(_logPanel, new TableLayoutPanelCellPosition(0, 1));
+        }
+
+        var contentWidth = Math.Max(Px(320), leftWidth - Px(40) - (_leftColumn.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 0));
+        foreach (Control child in _leftColumn.Controls)
+        {
+            if (child is FlowLayoutPanel row && row.FlowDirection == FlowDirection.LeftToRight)
+            {
+                row.MaximumSize = new Size(contentWidth, 0);
+                row.MinimumSize = new Size(contentWidth, 0);
+            }
+        }
+
+        var comboWidth = Math.Clamp(contentWidth - Px(150), Px(180), Px(460));
+        _faceOnCam.Width = comboWidth;
+        _dtlCam.Width = comboWidth;
+        _urlLabel.MaximumSize = new Size(Math.Max(Px(220), contentWidth - _qr.Width - Px(40)), 0);
+        _clipsLabel.MaximumSize = new Size(Math.Max(Px(200), contentWidth - Px(150)), 0);
+        _lastShotLabel.MaximumSize = new Size(contentWidth, 0);
+
+        _root.ResumeLayout(true);
     }
 
     private void PopulateCameraCombos()
@@ -633,13 +837,38 @@ public sealed class DashboardForm : Form
         }
 
         var idx = 0;
+        var matched = false;
         for (var i = 0; i < box.Items.Count; i++)
         {
-            if (box.Items[i] is CamItem item && item.Id == selectedId)
+            if (box.Items[i] is CamItem item && item.Id is not null && selectedId is not null
+                && string.Equals(item.Id, selectedId, StringComparison.OrdinalIgnoreCase))
             {
                 idx = i;
+                matched = true;
                 break;
             }
+        }
+
+        // Older settings stored the DirectShow index. Match it to the device now at that index.
+        if (!matched && int.TryParse(selectedId, out var savedIndex))
+        {
+            var resolved = CameraService.ResolveDevice(selectedId, DirectShowDevices.Enumerate());
+            for (var i = 0; i < box.Items.Count; i++)
+            {
+                if (box.Items[i] is CamItem item && devices.Any(d =>
+                        d.Id == item.Id && d.Index == (resolved?.Index ?? savedIndex)))
+                {
+                    idx = i;
+                    matched = true;
+                    break;
+                }
+            }
+        }
+
+        if (!matched && !string.IsNullOrWhiteSpace(selectedId))
+        {
+            box.Items.Add(new CamItem(selectedId, $"{selectedId} (not connected)"));
+            idx = box.Items.Count - 1;
         }
 
         box.SelectedIndex = idx;
@@ -721,6 +950,42 @@ public sealed class DashboardForm : Form
         }
 
         return SystemIcons.Application;
+    }
+
+    private static FlowLayoutPanel Row(params Control[] controls)
+    {
+        var row = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = true,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = new Padding(0, 2, 0, 2)
+        };
+        foreach (var control in controls)
+        {
+            row.Controls.Add(control);
+        }
+
+        return row;
+    }
+
+    private static FlowLayoutPanel Stack(params Control[] controls)
+    {
+        var stack = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = Padding.Empty
+        };
+        foreach (var control in controls)
+        {
+            stack.Controls.Add(control);
+        }
+
+        return stack;
     }
 
     private static Button MakeButton(string text, int x, int y, int width) => new()

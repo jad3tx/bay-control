@@ -18,6 +18,9 @@ public sealed class CameraCaptureSession : IDisposable
     ];
 
     private readonly int _index;
+    private readonly string? _deviceName;
+    private Process? _ffmpeg;
+    private long _droppedFrames;
     private readonly int _width;
     private readonly int _height;
     private readonly int _fps;
@@ -32,10 +35,12 @@ public sealed class CameraCaptureSession : IDisposable
 
     public string Role { get; }
     public string DeviceId { get; }
+    public int Index => _index;
     public bool IsRunning { get; private set; }
     public string? LastError { get; private set; }
     public string? BackendName { get; private set; }
     public long FramesCaptured => Interlocked.Read(ref _framesCaptured);
+    public long DroppedFrames => Interlocked.Read(ref _droppedFrames);
     public double MeasuredFps => Volatile.Read(ref _measuredFps);
     public DateTimeOffset? LastFrameUtc
     {
@@ -55,10 +60,12 @@ public sealed class CameraCaptureSession : IDisposable
         int height,
         int fps,
         int keepMs,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        string? deviceName = null)
     {
         Role = role;
         DeviceId = deviceId;
+        _deviceName = deviceName;
         _index = index;
         _width = width;
         _height = height;
@@ -82,6 +89,7 @@ public sealed class CameraCaptureSession : IDisposable
     public void Stop()
     {
         try { _cts?.Cancel(); } catch { /* ignore */ }
+        StopFfmpeg();
         try { _loop?.Wait(1500); } catch { /* ignore */ }
         _cts?.Dispose();
         _cts = null;
@@ -108,8 +116,256 @@ public sealed class CameraCaptureSession : IDisposable
         }
     }
 
+    private void StopFfmpeg()
+    {
+        var proc = _ffmpeg;
+        if (proc is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // already exited
+        }
+    }
+
+    /// <summary>
+    /// Captures the camera's MJPEG packets with ffmpeg and stores them compressed, without decoding.
+    /// The verified DirectShow negotiation puts -vcodec mjpeg before the size and frame rate.
+    /// Returns true when the stream ran until cancellation; false when ffmpeg could not deliver frames.
+    /// </summary>
+    private bool TryRunFfmpeg(CancellationToken ct)
+    {
+        var ffmpeg = FfmpegLocator.Find();
+        if (ffmpeg is null || string.IsNullOrWhiteSpace(_deviceName))
+        {
+            return false;
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = ffmpeg,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+        };
+        foreach (var arg in new[]
+                 {
+                     "-hide_banner", "-loglevel", "info",
+                     "-f", "dshow",
+                     "-rtbufsize", "256M",
+                     "-vcodec", "mjpeg",
+                     "-video_size", $"{_width}x{_height}",
+                     "-framerate", _fps.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                     "-i", $"video={_deviceName}",
+                     "-c:v", "copy",
+                     "-f", "mjpeg",
+                     "pipe:1"
+                 })
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        Process? proc = null;
+        var stderrTail = new Queue<string>();
+        string? inputDescription = null;
+        try
+        {
+            proc = Process.Start(psi);
+            if (proc is null)
+            {
+                return false;
+            }
+
+            _ffmpeg = proc;
+            proc.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is null)
+                {
+                    return;
+                }
+
+                lock (stderrTail)
+                {
+                    if (e.Data.Contains("Video:", StringComparison.Ordinal) && e.Data.Contains("Stream #0", StringComparison.Ordinal)
+                        && inputDescription is null && e.Data.Contains("mjpeg", StringComparison.OrdinalIgnoreCase))
+                    {
+                        inputDescription = e.Data.Trim();
+                    }
+
+                    stderrTail.Enqueue(e.Data.Trim());
+                    while (stderrTail.Count > 6)
+                    {
+                        stderrTail.Dequeue();
+                    }
+                }
+            };
+            proc.BeginErrorReadLine();
+
+            var splitter = new MjpegSplitter();
+            var buffer = new byte[64 * 1024];
+            var stream = proc.StandardOutput.BaseStream;
+            var gotFrame = false;
+            var firstFrameDeadline = Stopwatch.StartNew();
+            var fpsClock = Stopwatch.StartNew();
+            var windowFrames = 0;
+            var width = _width;
+            var height = _height;
+            var readTask = stream.ReadAsync(buffer, 0, buffer.Length, ct);
+
+            while (!ct.IsCancellationRequested)
+            {
+                if (!gotFrame && firstFrameDeadline.ElapsedMilliseconds > 6000)
+                {
+                    break;
+                }
+
+                if (!readTask.Wait(250))
+                {
+                    if (proc.HasExited && readTask.IsCompleted)
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                int count;
+                try
+                {
+                    count = readTask.Result;
+                }
+                catch
+                {
+                    break;
+                }
+
+                if (count <= 0)
+                {
+                    break;
+                }
+
+                foreach (var jpeg in splitter.Push(buffer.AsSpan(0, count)))
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    if (!gotFrame)
+                    {
+                        gotFrame = true;
+                        var size = MjpegSplitter.ReadJpegSize(jpeg);
+                        if (size.Width > 0 && size.Height > 0)
+                        {
+                            width = size.Width;
+                            height = size.Height;
+                        }
+
+                        BackendName = "FFMPEG+DSHOW+MJPG";
+                        IsRunning = true;
+                        LastError = null;
+                        string? desc;
+                        lock (stderrTail)
+                        {
+                            desc = inputDescription;
+                        }
+
+                        _log?.Invoke(
+                            $"cam:{Role}:FFMPEG+DSHOW+MJPG device=\"{_deviceName}\" input={width}x{height} requested={_fps}fps codec=mjpeg{(desc is null ? "" : " | " + desc)}");
+                        fpsClock.Restart();
+                    }
+
+                    _ring.AddJpeg(jpeg, now, width, height);
+                    Interlocked.Increment(ref _framesCaptured);
+                    Interlocked.Exchange(ref _lastFrameTicks, now.UtcTicks);
+
+                    windowFrames++;
+                    var elapsedMs = fpsClock.ElapsedMilliseconds;
+                    if (elapsedMs >= 1000)
+                    {
+                        Volatile.Write(ref _measuredFps, windowFrames * 1000.0 / elapsedMs);
+                        windowFrames = 0;
+                        fpsClock.Restart();
+                    }
+                }
+
+                readTask = stream.ReadAsync(buffer, 0, buffer.Length, ct);
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                return true;
+            }
+
+            if (!gotFrame)
+            {
+                string detail;
+                lock (stderrTail)
+                {
+                    detail = string.Join(" / ", stderrTail);
+                }
+
+                _log?.Invoke($"cam:{Role}:ffmpeg could not capture \"{_deviceName}\" at {_width}x{_height}@{_fps}; trying OpenCV. {detail}");
+                return false;
+            }
+
+            LastError = "ffmpeg capture ended";
+            _log?.Invoke($"cam:{Role}:ffmpeg stream ended; frames={FramesCaptured}");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                return true;
+            }
+
+            _log?.Invoke($"cam:{Role}:ffmpeg capture failed: {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            if (proc is not null)
+            {
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                    }
+                }
+                catch
+                {
+                    // ignore
+                }
+
+                try { proc.WaitForExit(1000); } catch { /* ignore */ }
+                proc.Dispose();
+            }
+
+            _ffmpeg = null;
+            if (!ct.IsCancellationRequested)
+            {
+                IsRunning = false;
+            }
+        }
+    }
+
     private void RunAsync(CancellationToken ct)
     {
+        if (TryRunFfmpeg(ct) || ct.IsCancellationRequested)
+        {
+            IsRunning = false;
+            return;
+        }
+
         // Decouple USB frame reads from JPEG compression so high-FPS MJPEG capture (e.g. 150fps) doesn't stall.
         var encodeQueue = Channel.CreateBounded<(Mat Frame, DateTimeOffset Timestamp)>(
             new BoundedChannelOptions(64)
@@ -118,7 +374,11 @@ public sealed class CameraCaptureSession : IDisposable
                 SingleReader = true,
                 SingleWriter = true
             },
-            dropped => dropped.Frame.Dispose());
+            dropped =>
+            {
+                Interlocked.Increment(ref _droppedFrames);
+                dropped.Frame.Dispose();
+            });
 
         var encoderTask = Task.Run(() => EncodeLoop(encodeQueue.Reader, ct), CancellationToken.None);
 
@@ -289,7 +549,11 @@ public sealed class CameraCaptureSession : IDisposable
         }
 
         var reportedFps = cap.Get(VideoCaptureProperties.Fps);
-        _log?.Invoke($"cam:{Role}:{label}({frame.Width}x{frame.Height}@prop={reportedFps:0},probe={initialFps:0}fps)");
+        var fourCc = (int)_capture.Get(VideoCaptureProperties.FourCC);
+        var codec = fourCc == 0
+            ? "unknown"
+            : new string([(char)(fourCc & 0xFF), (char)((fourCc >> 8) & 0xFF), (char)((fourCc >> 16) & 0xFF), (char)((fourCc >> 24) & 0xFF)]);
+        _log?.Invoke($"cam:{Role}:{label} device=\"{_deviceName ?? _index.ToString()}\" input={frame.Width}x{frame.Height} codec={codec} prop={reportedFps:0}fps probe={initialFps:0}fps requested={_fps}fps");
 
         var fpsClock = Stopwatch.StartNew();
         var windowFrames = 0;

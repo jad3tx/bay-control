@@ -33,7 +33,9 @@ public sealed class AppSettings
     public int ClipMaxTotalMb { get; set; } = 2048;
     public int ClipWidth { get; set; } = 1280;
     public int ClipHeight { get; set; } = 720;
-    public int ClipFps { get; set; } = 30;
+    public int ClipFps { get; set; } = 150;
+    public int DashboardWidth { get; set; }
+    public int DashboardHeight { get; set; }
 }
 
 public sealed class SettingsService
