@@ -102,20 +102,55 @@
 
         <section class="surface surface-swings" id="surface-swings" aria-label="Swings" hidden>
           <h2 class="zone-title">Swings</h2>
-          <p class="zone-sub">±3s around impact · face-on &amp; down-the-line</p>
+          <p class="zone-sub">Synced to impact · body lines and club-head path stay on this PC</p>
           <div class="swing-role-tabs" id="swingRoleTabs">
-            <button type="button" class="role-tab active" data-role="all">All</button>
+            <button type="button" class="role-tab active" data-role="all">Both</button>
             <button type="button" class="role-tab" data-role="face_on">Face-on</button>
             <button type="button" class="role-tab" data-role="down_the_line">DTL</button>
           </div>
-          <video id="swingPlayer" class="swing-player" playsinline controls></video>
+          <div class="swing-filter-tabs" id="swingFilterTabs" aria-label="Start line">
+            <button type="button" class="speed-tab active" data-filter="all">All starts</button>
+            <button type="button" class="speed-tab" data-filter="left">Started left</button>
+            <button type="button" class="speed-tab" data-filter="right">Started right</button>
+          </div>
+          <div class="swing-stage" id="swingStage">
+            <figure class="swing-pane" id="paneFace">
+              <figcaption>Face-on</figcaption>
+              <div class="swing-frame">
+                <video id="swingFace" class="swing-player" playsinline muted></video>
+                <canvas id="overlayFace" class="swing-overlay"></canvas>
+              </div>
+            </figure>
+            <figure class="swing-pane" id="paneDtl">
+              <figcaption>Down-the-line</figcaption>
+              <div class="swing-frame">
+                <video id="swingDtl" class="swing-player" playsinline muted></video>
+                <canvas id="overlayDtl" class="swing-overlay"></canvas>
+              </div>
+            </figure>
+          </div>
+          <div class="swing-transport" id="swingTransport">
+            <button type="button" class="speed-tab" id="swingPlay">Play</button>
+            <button type="button" class="speed-tab" id="swingPrevFrame">− Frame</button>
+            <button type="button" class="speed-tab" id="swingNextFrame">+ Frame</button>
+            <button type="button" class="speed-tab" id="swingImpact">Impact</button>
+          </div>
           <div class="swing-speed-tabs" id="swingSpeedTabs" aria-label="Playback speed">
             <button type="button" class="speed-tab" data-speed="0.1">0.1×</button>
             <button type="button" class="speed-tab" data-speed="0.25">0.25×</button>
             <button type="button" class="speed-tab" data-speed="0.5">0.5×</button>
             <button type="button" class="speed-tab active" data-speed="1">1×</button>
           </div>
+          <div class="swing-phase-tabs" id="swingPhaseTabs" aria-label="Swing positions"></div>
+          <div class="swing-overlay-tabs" id="swingOverlayTabs">
+            <button type="button" class="speed-tab active" data-overlay="body">Body</button>
+            <button type="button" class="speed-tab active" data-overlay="club">Club path</button>
+          </div>
           <p class="swing-meta" id="swingMeta">No clip selected</p>
+          <div class="metric-grid swing-shot" id="swingShot" hidden></div>
+          <div class="swing-metrics" id="swingMetrics"></div>
+          <button type="button" class="swing-review-btn" id="swingReviewBtn">Review this swing</button>
+          <article class="swing-review" id="swingReview" hidden></article>
           <div id="swingList" class="swing-list"></div>
         </section>
 

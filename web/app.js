@@ -57,9 +57,16 @@ const state = {
   surface: "play",
   clips: [],
   clipRoleFilter: "all",
+  startFilter: "all",
   selectedClipId: null,
+  selectedShotId: null,
   userPinnedClip: false,
-  playbackRate: 1
+  playbackRate: 1,
+  analyses: {},
+  showBody: true,
+  showClub: true,
+  swingPoll: null,
+  syncing: false
 };
 
 function qsToken() {
@@ -122,6 +129,7 @@ function connectWs() {
       if (msg.type === "shot") renderLastShot(msg.shot);
       if (msg.type === "launch_status") applyLaunchStatus(msg);
       if (msg.type === "clip.ready") onClipReady(msg);
+      if (msg.type === "analysis.ready" || msg.type === "analysis.failed") onAnalysisReady(msg);
       if (msg.type === "clip.failed") showToast(msg.error === "no_camera" ? "No swing camera armed" : (msg.error || "Clip failed"));
       if (msg.type === "result" && !msg.ok) showToast(msg.message || "Failed");
     } catch {
@@ -353,8 +361,8 @@ async function refreshClips() {
     if (!res.ok) return;
     state.clips = await res.json();
     renderSwingList();
-    if (!state.selectedClipId && state.clips.length) {
-      selectClip(state.clips[0].id, false);
+    if (!state.selectedShotId && state.clips.length) {
+      selectShot(state.clips[0].shotId || state.clips[0].id, false);
     }
   } catch {
     // ignore
@@ -363,52 +371,418 @@ async function refreshClips() {
 
 function onClipReady(msg) {
   const clipId = pick(msg, "clipId", "ClipId");
+  const shotId = pick(msg, "shotId", "ShotId");
   if (!clipId) return;
   refreshClips().then(() => {
-    if (!state.userPinnedClip) selectClip(clipId, false);
+    if (!state.userPinnedClip) selectShot(shotId || clipId, false);
   });
   showToast("Swing clip ready");
+}
+
+function onAnalysisReady(msg) {
+  const clipId = pick(msg, "clipId", "ClipId");
+  if (!clipId) return;
+  const clip = state.clips.find((c) => c.id === clipId);
+  if (clip && clip.shotId === state.selectedShotId) {
+    loadShotAnalysis(state.selectedShotId);
+  }
+}
+
+function cameraOrder(role) {
+  if (role === "face_on") return 0;
+  if (role === "down_the_line") return 1;
+  return 2;
+}
+
+function shotClips(shotId) {
+  return state.clips.filter((c) => (c.shotId || c.id) === shotId);
+}
+
+function clipForRole(shotId, role) {
+  return shotClips(shotId).find((c) => c.cameraRole === role) || null;
+}
+
+function shotPassesFilters(shotId) {
+  const clips = shotClips(shotId);
+  if (state.clipRoleFilter !== "all" && !clips.some((c) => c.cameraRole === state.clipRoleFilter)) {
+    return false;
+  }
+  if (state.startFilter === "all") return true;
+  const hla = clips.map((c) => c.shot && c.shot.ball ? c.shot.ball.hlaDeg : null).find((v) => v !== null && v !== undefined);
+  if (hla === undefined || hla === null) return false;
+  return state.startFilter === "left" ? hla < -1 : hla > 1;
 }
 
 function renderSwingList() {
   const host = document.getElementById("swingList");
   if (!host) return;
-  const filter = state.clipRoleFilter;
-  const rows = state.clips.filter((c) => filter === "all" || c.cameraRole === filter);
+  const seen = new Set();
+  const shots = [];
+  for (const clip of state.clips) {
+    const shotId = clip.shotId || clip.id;
+    if (seen.has(shotId) || !shotPassesFilters(shotId)) continue;
+    seen.add(shotId);
+    shots.push(shotId);
+  }
   host.innerHTML = "";
-  for (const c of rows) {
+  for (const shotId of shots) {
+    const clips = shotClips(shotId);
+    const first = clips[0];
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "swing-row" + (c.id === state.selectedClipId ? " active" : "");
-    const when = c.createdAt ? new Date(c.createdAt).toLocaleTimeString() : "";
-    btn.innerHTML = `<span>${c.cameraLabel || c.cameraRole}<br><small>${when}</small></span><small>${Math.round((c.durationMs || 0) / 100) / 10}s</small>`;
-    btn.addEventListener("click", () => selectClip(c.id, true));
+    btn.className = "swing-row" + (shotId === state.selectedShotId ? " active" : "");
+    const when = first.createdAt ? new Date(first.createdAt).toLocaleTimeString() : "";
+    const angles = clips
+      .slice()
+      .sort((a, b) => cameraOrder(a.cameraRole) - cameraOrder(b.cameraRole))
+      .map((c) => c.cameraLabel || c.cameraRole)
+      .join(" · ");
+    const shot = clips.map((c) => c.shot).find(Boolean);
+    const ball = shot && shot.ball ? shot.ball : null;
+    const start = ball ? ` · start ${Number(ball.hlaDeg).toFixed(1)}°` : "";
+    const carry = shot && shot.carry != null ? ` · ${Math.round(shot.carry)} ${shot.carryUnit || "yd"}` : "";
+    btn.innerHTML = `<span>${angles}<br><small>${when}${start}${carry}</small></span><small>${Math.round((first.durationMs || 0) / 100) / 10}s</small>`;
+    btn.addEventListener("click", () => selectShot(shotId, true));
     host.appendChild(btn);
   }
-  if (!rows.length) {
-    host.innerHTML = `<p class="zone-sub">No clips yet — hit a shot with cameras armed on the sim PC.</p>`;
+  if (!shots.length) {
+    host.innerHTML = state.clips.length
+      ? `<p class="zone-sub">No swings match this filter.</p>`
+      : `<p class="zone-sub">No clips yet — hit a shot with cameras armed on the sim PC.</p>`;
   }
 }
 
-function selectClip(id, pinned) {
-  state.selectedClipId = id;
+function videoUrl(id) {
+  return `/api/clips/${encodeURIComponent(id)}/video?${authQuery()}`;
+}
+
+function setPane(paneId, videoId, clip) {
+  const pane = document.getElementById(paneId);
+  const video = document.getElementById(videoId);
+  if (!pane || !video) return;
+  const show = !!clip && (state.clipRoleFilter === "all" || state.clipRoleFilter === clip.cameraRole);
+  pane.classList.toggle("hidden", !show);
+  if (!show) {
+    video.removeAttribute("src");
+    video.load();
+    return;
+  }
+  const next = videoUrl(clip.id);
+  if (video.getAttribute("src") !== next) {
+    video.src = next;
+  }
+  video.playbackRate = state.playbackRate;
+}
+
+function selectShot(shotId, pinned) {
+  state.selectedShotId = shotId;
   state.userPinnedClip = !!pinned;
-  const clip = state.clips.find((c) => c.id === id);
-  const player = document.getElementById("swingPlayer");
+  const face = clipForRole(shotId, "face_on");
+  const dtl = clipForRole(shotId, "down_the_line");
+  const other = shotClips(shotId).find((c) => c.cameraRole !== "face_on" && c.cameraRole !== "down_the_line");
+  state.selectedClipId = (face || dtl || other || {}).id || null;
+  setPane("paneFace", "swingFace", face || (!dtl ? other : null));
+  setPane("paneDtl", "swingDtl", dtl);
+  const stage = document.getElementById("swingStage");
+  if (stage) stage.classList.toggle("dual", !!(face && dtl && state.clipRoleFilter === "all"));
   const meta = document.getElementById("swingMeta");
-  if (player) {
-    player.src = `/api/clips/${encodeURIComponent(id)}/video?${authQuery()}`;
-    player.playbackRate = state.playbackRate;
-    player.play?.().catch((err) => {
-      if (err && err.name !== "NotAllowedError" && meta && !player.error) {
-        meta.textContent = `Playback failed: ${err.message || err.name}`;
-      }
-    });
+  const impactClip = face || dtl || other;
+  if (meta && impactClip) {
+    meta.textContent = `Impact @ ${Math.round((impactClip.impactOffsetMs || 3000) / 100) / 10}s · lines draw after tracking finishes`;
   }
-  if (meta && clip) {
-    meta.textContent = `${clip.cameraLabel || clip.cameraRole} · impact @ ${Math.round((clip.impactOffsetMs || 3000) / 100) / 10}s`;
-  }
+  renderShotNumbers(impactClip);
   renderSwingList();
+  loadShotAnalysis(shotId);
+  seekSwing((impactClip && impactClip.impactOffsetMs ? impactClip.impactOffsetMs : 3000) / 1000, false);
+}
+
+function renderShotNumbers(clip) {
+  const host = document.getElementById("swingShot");
+  if (!host) return;
+  const shot = clip && clip.shot;
+  if (!shot || !shot.ball) {
+    host.hidden = true;
+    host.innerHTML = "";
+    return;
+  }
+  const ball = shot.ball;
+  const cells = [
+    ["Speed", `${Number(ball.speed).toFixed(1)} ${ball.speedUnit || "mph"}`],
+    ["VLA", `${Number(ball.vlaDeg).toFixed(1)}°`],
+    ["HLA", `${Number(ball.hlaDeg).toFixed(1)}°`],
+    ["Spin", `${Math.round(ball.totalSpinRpm)}`],
+    ["Axis", `${Number(ball.spinAxisDeg).toFixed(1)}°`],
+    ["Carry", shot.carry != null ? `${Math.round(shot.carry)} ${shot.carryUnit || "yd"}` : "—"]
+  ];
+  host.hidden = false;
+  host.innerHTML = cells.map(([label, value]) => `<div class="metric"><span class="metric-val">${value}</span><span class="metric-lbl">${label}</span></div>`).join("");
+}
+
+async function loadShotAnalysis(shotId) {
+  const clips = shotClips(shotId);
+  let pending = false;
+  for (const clip of clips) {
+    try {
+      const res = await fetch(`/api/clips/${encodeURIComponent(clip.id)}/analysis?${authQuery()}`);
+      if (!res.ok) continue;
+      const analysis = await res.json();
+      state.analyses[clip.id] = analysis;
+      if (!analysis || analysis.status === "pending" || analysis.status === "none") pending = true;
+    } catch {
+      pending = true;
+    }
+  }
+  renderAnalysisUi();
+  drawSwingOverlays();
+  clearTimeout(state.swingPoll);
+  if (pending && state.selectedShotId === shotId) {
+    state.swingPoll = setTimeout(() => loadShotAnalysis(shotId), 1200);
+  }
+}
+
+function currentAnalyses() {
+  return shotClips(state.selectedShotId).map((c) => state.analyses[c.id]).filter(Boolean);
+}
+
+function renderAnalysisUi() {
+  const phasesHost = document.getElementById("swingPhaseTabs");
+  const metricsHost = document.getElementById("swingMetrics");
+  const analyses = currentAnalyses();
+  const ready = analyses.find((a) => a.status === "ready" && a.phases && a.phases.length);
+  if (phasesHost) {
+    phasesHost.innerHTML = "";
+    const phases = ready ? ready.phases : [];
+    for (const phase of phases) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "speed-tab";
+      btn.textContent = phase.label || phase.name;
+      btn.addEventListener("click", () => seekSwing((phase.timeMs || 0) / 1000, true));
+      phasesHost.appendChild(btn);
+    }
+  }
+  if (!metricsHost) return;
+  if (!analyses.length) {
+    metricsHost.textContent = "";
+    return;
+  }
+  if (analyses.some((a) => a.status === "pending")) {
+    metricsHost.textContent = "Tracking body and club head…";
+    return;
+  }
+  const lines = [];
+  for (const analysis of analyses) {
+    if (analysis.status === "failed") {
+      lines.push(analysis.error || "Tracking failed.");
+      continue;
+    }
+    const m = analysis.metrics || {};
+    const role = analysis.cameraRole === "down_the_line" ? "DTL" : analysis.cameraRole === "face_on" ? "Face-on" : "Clip";
+    if (m.phasesFromPose && m.tempoRatio != null) lines.push(`${role} tempo ${Number(m.tempoRatio).toFixed(1)}:1`);
+    if (m.headMovePct != null) lines.push(`${role} head move ${Math.round(m.headMovePct)}% of shoulder width`);
+    if (m.spineChangeDeg != null) lines.push(`${role} spine change ${Number(m.spineChangeDeg).toFixed(1)}°`);
+    if (m.clubTrackPct != null) lines.push(`${role} club head tracked ${Math.round(m.clubTrackPct)}%`);
+  }
+  metricsHost.innerHTML = lines.map((line) => `<div>${line}</div>`).join("");
+}
+
+function swingVideos() {
+  return ["swingFace", "swingDtl"]
+    .map((id) => document.getElementById(id))
+    .filter((video) => video && video.getAttribute("src"));
+}
+
+function masterVideo() {
+  const videos = swingVideos();
+  return videos[0] || null;
+}
+
+function seekSwing(seconds, pause) {
+  for (const video of swingVideos()) {
+    video.playbackRate = state.playbackRate;
+    if (pause) video.pause();
+    const apply = () => {
+      try { video.currentTime = Math.max(0, seconds); } catch { /* ignore */ }
+      drawSwingOverlays();
+    };
+    if (video.readyState >= 1) apply();
+    else video.addEventListener("loadedmetadata", apply, { once: true });
+  }
+  const play = document.getElementById("swingPlay");
+  if (play && pause) play.textContent = "Play";
+}
+
+function stepSwing(direction) {
+  const analysis = currentAnalyses().find((a) => a.fps);
+  const fps = analysis && analysis.fps ? analysis.fps : 150;
+  const master = masterVideo();
+  if (!master) return;
+  seekSwing(master.currentTime + direction / fps, true);
+}
+
+function syncSwingVideos() {
+  if (state.syncing) return;
+  const master = masterVideo();
+  if (!master) return;
+  state.syncing = true;
+  for (const video of swingVideos()) {
+    if (video === master) continue;
+    if (Math.abs(video.currentTime - master.currentTime) > 0.04) {
+      try { video.currentTime = master.currentTime; } catch { /* ignore */ }
+    }
+    if (!master.paused && video.paused) video.play().catch(() => {});
+    if (master.paused && !video.paused) video.pause();
+    video.playbackRate = state.playbackRate;
+  }
+  state.syncing = false;
+  drawSwingOverlays();
+}
+
+function contentRect(video) {
+  const width = video.clientWidth;
+  const height = video.clientHeight;
+  const vw = video.videoWidth || width;
+  const vh = video.videoHeight || height;
+  const scale = Math.min(width / vw, height / vh);
+  const drawW = vw * scale;
+  const drawH = vh * scale;
+  return {
+    x: (width - drawW) / 2,
+    y: (height - drawH) / 2,
+    w: drawW,
+    h: drawH
+  };
+}
+
+function nearestFrame(analysis, timeMs) {
+  if (!analysis || !analysis.frames || !analysis.frames.length) return null;
+  let best = analysis.frames[0];
+  let delta = Math.abs(best.timeMs - timeMs);
+  for (const frame of analysis.frames) {
+    const d = Math.abs(frame.timeMs - timeMs);
+    if (d < delta) {
+      best = frame;
+      delta = d;
+    }
+  }
+  return best;
+}
+
+function drawPane(videoId, canvasId, clip) {
+  const video = document.getElementById(videoId);
+  const canvas = document.getElementById(canvasId);
+  if (!video || !canvas || !clip) return;
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(rect.width * dpr));
+  canvas.height = Math.max(1, Math.round(rect.height * dpr));
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  const analysis = state.analyses[clip.id];
+  if (!analysis || analysis.status !== "ready") return;
+  const box = contentRect(video);
+  const timeMs = video.currentTime * 1000;
+  const map = (x, y) => [box.x + x * box.w, box.y + y * box.h];
+
+  if (state.showClub && analysis.clubPath) {
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(240, 199, 94, 0.95)";
+    ctx.beginPath();
+    let drawing = false;
+    let prev = null;
+    for (const sample of analysis.clubPath) {
+      if (sample.timeMs > timeMs) break;
+      if (prev && sample.timeMs - prev.timeMs > 80) drawing = false;
+      const [x, y] = map(sample.x, sample.y);
+      if (!drawing) {
+        ctx.moveTo(x, y);
+        drawing = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+      prev = sample;
+    }
+    ctx.stroke();
+    if (prev) {
+      const [x, y] = map(prev.x, prev.y);
+      ctx.fillStyle = "#f0c75e";
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  if (!state.showBody) return;
+  const frame = nearestFrame(analysis, timeMs);
+  if (!frame || !frame.joints) return;
+  const joints = frame.joints;
+  const bones = [[5, 7], [7, 9], [6, 8], [8, 10], [5, 6], [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "rgba(125, 206, 160, 0.95)";
+  for (const [a, b] of bones) {
+    if (!joints[a] || !joints[b] || joints[a].score < 0.25 || joints[b].score < 0.25) continue;
+    const [x1, y1] = map(joints[a].x, joints[a].y);
+    const [x2, y2] = map(joints[b].x, joints[b].y);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  const mid = (a, b) => {
+    if (!joints[a] || !joints[b] || joints[a].score < 0.25 || joints[b].score < 0.25) return null;
+    return map((joints[a].x + joints[b].x) / 2, (joints[a].y + joints[b].y) / 2);
+  };
+  const shoulders = mid(5, 6);
+  const hips = mid(11, 12);
+  if (shoulders && hips) {
+    ctx.strokeStyle = "rgba(240, 199, 94, 0.9)";
+    ctx.beginPath();
+    ctx.moveTo(shoulders[0], shoulders[1]);
+    ctx.lineTo(hips[0], hips[1]);
+    ctx.stroke();
+  }
+  if (joints[0] && joints[0].score >= 0.25) {
+    const [x, y] = map(joints[0].x, joints[0].y);
+    ctx.strokeStyle = "rgba(238, 246, 234, 0.9)";
+    ctx.beginPath();
+    ctx.arc(x, y, 8, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function drawSwingOverlays() {
+  if (!state.selectedShotId) return;
+  const face = clipForRole(state.selectedShotId, "face_on") || shotClips(state.selectedShotId).find((c) => c.cameraRole !== "down_the_line");
+  const dtl = clipForRole(state.selectedShotId, "down_the_line");
+  drawPane("swingFace", "overlayFace", face);
+  drawPane("swingDtl", "overlayDtl", dtl);
+}
+
+async function requestReview() {
+  const host = document.getElementById("swingReview");
+  const btn = document.getElementById("swingReviewBtn");
+  if (!state.selectedShotId || !host) return;
+  if (btn) btn.disabled = true;
+  host.hidden = false;
+  host.innerHTML = "<p>Writing a review from the shot numbers and camera measurements…</p>";
+  try {
+    const res = await fetch(`/api/shots/${encodeURIComponent(state.selectedShotId)}/review?${authQuery()}`, { method: "POST" });
+    if (!res.ok) throw new Error("Review failed");
+    const review = await res.json();
+    const observations = (review.observations || []).map((line) => `<li>${line}</li>`).join("");
+    const limits = (review.limits || []).map((line) => `<li>${line}</li>`).join("");
+    host.innerHTML = `<h3>${review.headline || "Swing review"}</h3>
+      <p>${review.primary || ""}</p>
+      <p>${review.why || ""}</p>
+      <p><strong>Try next:</strong> ${review.tryNext || ""}</p>
+      <ul>${observations}</ul>
+      <ul>${limits}</ul>`;
+  } catch (err) {
+    host.innerHTML = `<p>${err.message || "Review failed"}</p>`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function fireAction(btn) {
@@ -506,20 +880,70 @@ function bindUi() {
       state.clipRoleFilter = tab.dataset.role;
       roleTabs.querySelectorAll(".role-tab").forEach((t) => t.classList.toggle("active", t === tab));
       renderSwingList();
+      if (state.selectedShotId) selectShot(state.selectedShotId, state.userPinnedClip);
     });
   }
 
-  const swingPlayer = document.getElementById("swingPlayer");
-  if (swingPlayer) {
-    swingPlayer.addEventListener("loadedmetadata", () => {
-      swingPlayer.playbackRate = state.playbackRate;
+  const filterTabs = document.getElementById("swingFilterTabs");
+  if (filterTabs) {
+    filterTabs.addEventListener("click", (ev) => {
+      const tab = ev.target.closest(".speed-tab");
+      if (!tab) return;
+      state.startFilter = tab.dataset.filter || "all";
+      filterTabs.querySelectorAll(".speed-tab").forEach((t) => t.classList.toggle("active", t === tab));
+      renderSwingList();
     });
-    swingPlayer.addEventListener("error", () => {
-      const err = swingPlayer.error;
+  }
+
+  for (const id of ["swingFace", "swingDtl"]) {
+    const video = document.getElementById(id);
+    if (!video) continue;
+    video.addEventListener("loadedmetadata", () => {
+      video.playbackRate = state.playbackRate;
+      drawSwingOverlays();
+    });
+    video.addEventListener("timeupdate", syncSwingVideos);
+    video.addEventListener("seeked", drawSwingOverlays);
+    video.addEventListener("error", () => {
+      const err = video.error;
       const meta = document.getElementById("swingMeta");
       if (!err || !meta) return;
       const detail = err.message ? `: ${err.message}` : "";
       meta.textContent = `Playback error (code ${err.code})${detail}`;
+    });
+  }
+
+  const playBtn = document.getElementById("swingPlay");
+  if (playBtn) {
+    playBtn.addEventListener("click", () => {
+      const videos = swingVideos();
+      if (!videos.length) return;
+      const paused = videos[0].paused;
+      for (const video of videos) {
+        video.playbackRate = state.playbackRate;
+        if (paused) video.play().catch(() => {});
+        else video.pause();
+      }
+      playBtn.textContent = paused ? "Pause" : "Play";
+    });
+  }
+  document.getElementById("swingPrevFrame")?.addEventListener("click", () => stepSwing(-1));
+  document.getElementById("swingNextFrame")?.addEventListener("click", () => stepSwing(1));
+  document.getElementById("swingImpact")?.addEventListener("click", () => {
+    const clip = shotClips(state.selectedShotId)[0];
+    seekSwing(((clip && clip.impactOffsetMs) || 3000) / 1000, true);
+  });
+  document.getElementById("swingReviewBtn")?.addEventListener("click", requestReview);
+
+  const overlayTabs = document.getElementById("swingOverlayTabs");
+  if (overlayTabs) {
+    overlayTabs.addEventListener("click", (ev) => {
+      const tab = ev.target.closest(".speed-tab");
+      if (!tab) return;
+      if (tab.dataset.overlay === "body") state.showBody = !state.showBody;
+      if (tab.dataset.overlay === "club") state.showClub = !state.showClub;
+      tab.classList.toggle("active", tab.dataset.overlay === "body" ? state.showBody : state.showClub);
+      drawSwingOverlays();
     });
   }
 
@@ -531,9 +955,11 @@ function bindUi() {
       const rate = Number(tab.dataset.speed) || 1;
       state.playbackRate = rate;
       speedTabs.querySelectorAll(".speed-tab").forEach((t) => t.classList.toggle("active", t === tab));
-      if (swingPlayer) swingPlayer.playbackRate = rate;
+      for (const video of swingVideos()) video.playbackRate = rate;
     });
   }
+
+  window.addEventListener("resize", drawSwingOverlays);
 
   // Regular taps (exclude hold-repeat / hold-confirm — those manage their own fire).
   els.board.addEventListener("click", (ev) => {

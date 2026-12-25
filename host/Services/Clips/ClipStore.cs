@@ -47,6 +47,111 @@ public sealed class ClipStore
         }
     }
 
+    public IReadOnlyList<ClipManifestEntry> ListForShot(string shotId)
+    {
+        lock (_gate)
+        {
+            return _manifest
+                .Where(x => string.Equals(x.ShotId, shotId, StringComparison.OrdinalIgnoreCase))
+                .Where(x => File.Exists(Path.Combine(_root, x.FileName)))
+                .ToList();
+        }
+    }
+
+    public BayShot? TryReadShot(string clipId)
+    {
+        var sidecar = SidecarPath(clipId);
+        if (sidecar is null || !File.Exists(sidecar))
+        {
+            return null;
+        }
+
+        try
+        {
+            var doc = JsonSerializer.Deserialize<ClipSidecar>(File.ReadAllText(sidecar), JsonOptions);
+            return doc?.Shot;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public bool TryReadAnalysis(string clipId, out SwingAnalysis? analysis)
+    {
+        analysis = null;
+        var path = AnalysisPath(clipId);
+        if (path is null || !File.Exists(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            analysis = JsonSerializer.Deserialize<SwingAnalysis>(File.ReadAllText(path), JsonOptions);
+            return analysis is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public void WriteAnalysisStatus(string clipId, string status)
+    {
+        if (TryReadAnalysis(clipId, out var existing) &&
+            existing is not null &&
+            string.Equals(existing.Status, "ready", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var clip = Get(clipId);
+        WriteAnalysis(new SwingAnalysis
+        {
+            ClipId = clipId,
+            ShotId = clip?.ShotId ?? "",
+            CameraRole = clip?.CameraRole ?? "",
+            Status = status,
+            ImpactOffsetMs = clip?.ImpactOffsetMs ?? 0,
+            DurationMs = clip?.DurationMs ?? 0
+        });
+    }
+
+    public void WriteAnalysis(SwingAnalysis analysis)
+    {
+        var path = AnalysisPath(analysis.ClipId);
+        if (path is null)
+        {
+            return;
+        }
+
+        File.WriteAllText(path, JsonSerializer.Serialize(analysis, JsonOptions));
+    }
+
+    public SwingReview? TryReadReview(string shotId)
+    {
+        var path = ReviewPath(shotId);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<SwingReview>(File.ReadAllText(path), JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public void WriteReview(SwingReview review)
+    {
+        File.WriteAllText(ReviewPath(review.ShotId), JsonSerializer.Serialize(review, JsonOptions));
+    }
+
     public string? GetVideoPath(string id)
     {
         var entry = Get(id);
@@ -116,8 +221,7 @@ public sealed class ClipStore
             }
 
             _manifest.Remove(entry);
-            TryDelete(Path.Combine(_root, entry.FileName));
-            TryDelete(Path.Combine(_root, Path.GetFileNameWithoutExtension(entry.FileName) + ".json"));
+            DeleteClipFilesUnlocked(entry);
             SaveManifestUnlocked();
             return true;
         }
@@ -146,8 +250,51 @@ public sealed class ClipStore
     {
         var oldest = _manifest[^1];
         _manifest.RemoveAt(_manifest.Count - 1);
-        TryDelete(Path.Combine(_root, oldest.FileName));
-        TryDelete(Path.Combine(_root, Path.GetFileNameWithoutExtension(oldest.FileName) + ".json"));
+        DeleteClipFilesUnlocked(oldest);
+    }
+
+    private void DeleteClipFilesUnlocked(ClipManifestEntry entry)
+    {
+        var stem = Path.GetFileNameWithoutExtension(entry.FileName);
+        TryDelete(Path.Combine(_root, entry.FileName));
+        TryDelete(Path.Combine(_root, stem + ".json"));
+        TryDelete(Path.Combine(_root, stem + ".analysis.json"));
+        if (!_manifest.Any(x => string.Equals(x.ShotId, entry.ShotId, StringComparison.OrdinalIgnoreCase)))
+        {
+            TryDelete(ReviewPath(entry.ShotId));
+        }
+    }
+
+    private string? SidecarPath(string clipId)
+    {
+        var entry = Get(clipId);
+        return entry is null
+            ? null
+            : Path.Combine(_root, Path.GetFileNameWithoutExtension(entry.FileName) + ".json");
+    }
+
+    private string? AnalysisPath(string clipId)
+    {
+        var entry = Get(clipId);
+        return entry is null
+            ? null
+            : Path.Combine(_root, Path.GetFileNameWithoutExtension(entry.FileName) + ".analysis.json");
+    }
+
+    private string ReviewPath(string shotId)
+    {
+        var safe = string.Concat(shotId.Where(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_'));
+        if (string.IsNullOrWhiteSpace(safe))
+        {
+            safe = "unknown";
+        }
+
+        return Path.Combine(_root, "review_" + safe + ".json");
+    }
+
+    private sealed class ClipSidecar
+    {
+        public BayShot? Shot { get; set; }
     }
 
     private void LoadManifest()

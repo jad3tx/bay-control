@@ -53,7 +53,8 @@ internal static class Program
 
         var clipStore = new ClipStore();
         var cameras = new CameraService(settings, state);
-        var clipPipeline = new ClipPipeline(cameras, clipStore, settings, state);
+        var swingAnalysis = new SwingAnalysisService(clipStore);
+        var clipPipeline = new ClipPipeline(cameras, clipStore, settings, state, swingAnalysis);
 
         var router = new CommandRouter(focus, profiles, input, state, shots, launch, settings);
         var hub = new WebSocketHub(state, router);
@@ -73,6 +74,7 @@ internal static class Program
         };
 
         clipPipeline.ClipEvent += payload => { _ = hub.BroadcastAsync(payload); };
+        swingAnalysis.AnalysisEvent += payload => { _ = hub.BroadcastAsync(payload); };
 
         launch.StatusChanged += () =>
         {
@@ -126,6 +128,7 @@ internal static class Program
         builder.Services.AddSingleton(launch);
         builder.Services.AddSingleton(clipStore);
         builder.Services.AddSingleton(cameras);
+        builder.Services.AddSingleton(swingAnalysis);
         builder.Services.AddSingleton(clipPipeline);
         builder.Services.AddSingleton(router);
         builder.Services.AddSingleton(hub);
@@ -255,16 +258,27 @@ internal static class Program
                 limit = q;
             }
 
-            return Results.Json(store.List(limit).Select(c => new
+            return Results.Json(store.List(limit).Select(c =>
             {
-                id = c.Id,
-                shotId = c.ShotId,
-                cameraRole = c.CameraRole,
-                cameraLabel = CameraRoles.DisplayName(c.CameraRole),
-                createdAt = c.CreatedAt,
-                durationMs = c.DurationMs,
-                sizeBytes = c.SizeBytes,
-                impactOffsetMs = c.ImpactOffsetMs
+                var shot = store.TryReadShot(c.Id);
+                return new
+                {
+                    id = c.Id,
+                    shotId = c.ShotId,
+                    cameraRole = c.CameraRole,
+                    cameraLabel = CameraRoles.DisplayName(c.CameraRole),
+                    createdAt = c.CreatedAt,
+                    durationMs = c.DurationMs,
+                    sizeBytes = c.SizeBytes,
+                    impactOffsetMs = c.ImpactOffsetMs,
+                    analysisStatus = swingAnalysis.StatusOf(c.Id),
+                    shot = shot is null
+                        ? null
+                        : ShotDto.ToClient(
+                            shot,
+                            settings.Current.DisplaySpeedUnit,
+                            settings.Current.DisplayDistanceUnit)
+                };
             }));
         });
 
@@ -289,6 +303,64 @@ internal static class Program
                     sizeBytes = c.SizeBytes,
                     impactOffsetMs = c.ImpactOffsetMs
                 });
+        });
+
+        app.MapGet("/api/clips/{id}/analysis", (string id, HttpContext ctx, PairingService p, ClipStore store, SwingAnalysisService analysis) =>
+        {
+            if (!IsAuthorized(ctx, p))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (store.Get(id) is null)
+            {
+                return Results.NotFound();
+            }
+
+            var result = analysis.GetOrQueue(id);
+            return Results.Json(result);
+        });
+
+        app.MapPost("/api/clips/{id}/analysis", (string id, HttpContext ctx, PairingService p, ClipStore store, SwingAnalysisService analysis) =>
+        {
+            if (!IsAuthorized(ctx, p))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (store.Get(id) is null)
+            {
+                return Results.NotFound();
+            }
+
+            analysis.Enqueue(id);
+            return Results.Json(new { clipId = id, status = "pending" });
+        });
+
+        app.MapGet("/api/shots/{shotId}/review", (string shotId, HttpContext ctx, PairingService p, SwingAnalysisService analysis) =>
+        {
+            if (!IsAuthorized(ctx, p))
+            {
+                return Results.Unauthorized();
+            }
+
+            var review = analysis.ReadReview(shotId);
+            return review is null ? Results.NotFound() : Results.Json(review);
+        });
+
+        app.MapPost("/api/shots/{shotId}/review", (string shotId, HttpContext ctx, PairingService p, ClipStore store, SwingAnalysisService analysis) =>
+        {
+            if (!IsAuthorized(ctx, p))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (store.ListForShot(shotId).Count == 0)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Json(analysis.BuildReview(shotId));
         });
 
         app.MapGet("/api/clips/{id}/video", async (string id, HttpContext ctx, PairingService p, ClipStore store) =>
@@ -406,6 +478,7 @@ internal static class Program
         broadcastTimer.Stop();
         launch.Stop();
         cameras.Dispose();
+        swingAnalysis.Dispose();
         cts.Cancel();
         try { webTask.GetAwaiter().GetResult(); }
         catch { /* shutting down */ }

@@ -370,12 +370,109 @@ dialog button {
   border-color: transparent;
 }
 
-.swing-player {
-  width: 100%;
-  max-height: 42vh;
-  border-radius: 12px;
+.swing-filter-tabs,
+.swing-transport,
+.swing-phase-tabs,
+.swing-overlay-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.swing-filter-tabs { grid-template-columns: repeat(3, 1fr); margin: 0 0 10px; }
+.swing-phase-tabs { grid-template-columns: repeat(5, 1fr); }
+.swing-overlay-tabs { grid-template-columns: repeat(2, 1fr); }
+
+.swing-stage {
+  display: grid;
+  gap: 8px;
+}
+
+.swing-pane {
+  margin: 0;
+}
+
+.swing-pane figcaption {
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.swing-pane.hidden { display: none; }
+
+.swing-frame {
+  position: relative;
   background: #000;
+  border-radius: 12px;
   border: 1px solid var(--stroke);
+  overflow: hidden;
+}
+
+.swing-player {
+  display: block;
+  width: 100%;
+  max-height: 34vh;
+  background: #000;
+  object-fit: contain;
+}
+
+.swing-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.swing-shot { margin-top: 8px; }
+
+.swing-metrics {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.swing-review-btn {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid rgba(240, 199, 94, 0.55);
+  border-radius: 12px;
+  background: rgba(240, 199, 94, 0.16);
+  color: var(--accent);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.swing-review {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--stroke);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.swing-review h3 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+
+.swing-review p,
+.swing-review li {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.swing-review ul { margin: 0; padding-left: 1.1rem; }
+
+@media (min-width: 700px) {
+  .swing-stage.dual { grid-template-columns: 1fr 1fr; }
+  .swing-player { max-height: 42vh; }
 }
 
 .swing-speed-tabs {

@@ -23,6 +23,7 @@ Full walkthrough: [docs/install.md](docs/install.md) · Problems: [docs/troubles
 - Autostart with Windows, tray dashboard, PIN + QR pairing, firewall helper
 - First-run setup tips and action test from the PC
 - Golf-themed responsive UI (phone & tablet, portrait & landscape)
+- Swing replay synced to impact, with local body lines, club-head path, and an on-request review
 
 ## Architecture
 

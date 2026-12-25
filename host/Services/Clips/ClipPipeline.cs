@@ -8,6 +8,7 @@ public sealed class ClipPipeline
     private readonly ClipStore _store;
     private readonly SettingsService _settings;
     private readonly AppState _state;
+    private readonly SwingAnalysisService? _analysis;
 
     public event Action<object>? ClipEvent;
 
@@ -15,12 +16,14 @@ public sealed class ClipPipeline
         CameraService cameras,
         ClipStore store,
         SettingsService settings,
-        AppState state)
+        AppState state,
+        SwingAnalysisService? analysis = null)
     {
         _cameras = cameras;
         _store = store;
         _settings = settings;
         _state = state;
+        _analysis = analysis;
     }
 
     public void OnShotReceived(BayShot shot)
@@ -130,6 +133,7 @@ public sealed class ClipPipeline
                     durationMs = entry.DurationMs,
                     impactOffsetMs = entry.ImpactOffsetMs
                 });
+                _analysis?.Enqueue(entry.Id);
                 _state.LogAction($"clip.ready:{session.Role}:{entry.Id}");
             }
             finally
