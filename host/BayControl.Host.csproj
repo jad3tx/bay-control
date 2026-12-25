@@ -10,7 +10,7 @@
     <AssemblyName>BayControl</AssemblyName>
     <RootNamespace>BayControl.Host</RootNamespace>
     <Product>Bay Control</Product>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
 
@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" GeneratePathProperty="true" />
     <PackageReference Include="OpenCvSharp4" Version="4.13.0.20261107" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20261107" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
@@ -38,6 +38,15 @@
     <Content Include="..\INSTALL.txt" Link="INSTALL.txt" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\INSTALL.txt')" />
     <Content Include="..\Install-BayControl.ps1" Link="Install-BayControl.ps1" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\Install-BayControl.ps1')" />
   </ItemGroup>
+
+  <!-- Single-file publish can omit ONNX Runtime native DLLs; keep them beside the exe. -->
+  <Target Name="CopyOnnxRuntimeNative" AfterTargets="Publish">
+    <ItemGroup>
+      <OnnxNative Include="$(PkgMicrosoft_ML_OnnxRuntime)\runtimes\win-x64\native\onnxruntime.dll" />
+      <OnnxNative Include="$(PkgMicrosoft_ML_OnnxRuntime)\runtimes\win-x64\native\onnxruntime_providers_shared.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(OnnxNative)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
 
   <!-- Exclude leftover WPF template files if present -->
   <ItemGroup>
