@@ -411,12 +411,24 @@ dialog button {
   overflow: hidden;
 }
 
+.swing-frame.portrait {
+  display: flex;
+  justify-content: center;
+}
+
 .swing-player {
   display: block;
   width: 100%;
   max-height: 34vh;
   background: #000;
   object-fit: contain;
+}
+
+.swing-player.portrait {
+  width: auto;
+  max-width: 100%;
+  height: min(68vh, 720px);
+  max-height: 68vh;
 }
 
 .swing-overlay {
@@ -473,6 +485,7 @@ dialog button {
 @media (min-width: 700px) {
   .swing-stage.dual { grid-template-columns: 1fr 1fr; }
   .swing-player { max-height: 42vh; }
+  .swing-player.portrait { height: min(72vh, 780px); max-height: 72vh; }
 }
 
 .swing-speed-tabs {

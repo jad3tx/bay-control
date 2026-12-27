@@ -51,6 +51,14 @@ public sealed class ClipPipeline
         }
     }
 
+    private int RotationFor(string role) => role switch
+    {
+        CameraRoles.FaceOn => _settings.Current.CameraFaceOnRotation,
+        CameraRoles.DownTheLine => _settings.Current.CameraDtlRotation,
+        CameraRoles.ClubFace => _settings.Current.CameraClubFaceRotation,
+        _ => 0
+    };
+
     /// <summary>QA helper — synthesize a shot-timed clip from current buffers.</summary>
     public void TestCapture()
     {
@@ -97,13 +105,15 @@ public sealed class ClipPipeline
                 return;
             }
 
-            var width = _settings.Current.ClipWidth;
-            var height = _settings.Current.ClipHeight;
+            var rotation = RotationFor(session.Role);
+            var sourceWidth = frames[0].Width > 0 ? frames[0].Width : _settings.Current.ClipWidth;
+            var sourceHeight = frames[0].Height > 0 ? frames[0].Height : _settings.Current.ClipHeight;
+            var (width, height) = CameraOrientation.OutputSize(sourceWidth, sourceHeight, rotation);
             var spanSec = (frames[^1].Timestamp - frames[0].Timestamp).TotalSeconds;
             var fps = spanSec >= 0.5
                 ? Math.Clamp((int)Math.Round((frames.Count - 1) / spanSec), CameraCaptureSession.MinFps, CameraCaptureSession.MaxFps)
                 : Math.Clamp(_settings.Current.ClipFps, CameraCaptureSession.MinFps, CameraCaptureSession.MaxFps);
-            var temp = ClipEncoder.EncodeToTempMp4(frames, fps, width, height);
+            var temp = ClipEncoder.EncodeToTempMp4(frames, fps, width, height, rotation);
             try
             {
                 var durationMs = (int)(frames[^1].Timestamp - frames[0].Timestamp).TotalMilliseconds;

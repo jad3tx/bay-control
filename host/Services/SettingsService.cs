@@ -34,6 +34,10 @@ public sealed class AppSettings
     public int ClipWidth { get; set; } = 1280;
     public int ClipHeight { get; set; } = 720;
     public int ClipFps { get; set; } = 150;
+    /// <summary>Clockwise rotation applied when saving a clip: 0, 90, 180, or 270.</summary>
+    public int CameraFaceOnRotation { get; set; }
+    public int CameraDtlRotation { get; set; }
+    public int CameraClubFaceRotation { get; set; }
     public int DashboardWidth { get; set; }
     public int DashboardHeight { get; set; }
 }

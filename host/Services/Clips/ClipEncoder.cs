@@ -18,7 +18,8 @@ public static class ClipEncoder
         IReadOnlyList<ClipRingBuffer.FrameItem> frames,
         int fps,
         int width,
-        int height)
+        int height,
+        int rotationDegrees = 0)
     {
         if (frames.Count == 0)
         {
@@ -26,6 +27,7 @@ public static class ClipEncoder
         }
 
         fps = Math.Clamp(fps, CameraCaptureSession.MinFps, CameraCaptureSession.MaxFps);
+        rotationDegrees = CameraOrientation.Normalize(rotationDegrees);
         // H.264 requires even frame dimensions.
         width = Math.Max(2, width & ~1);
         height = Math.Max(2, height & ~1);
@@ -42,6 +44,7 @@ public static class ClipEncoder
                 continue;
             }
 
+            CameraOrientation.Apply(mat, rotationDegrees);
             if (mat.Width != width || mat.Height != height)
             {
                 using var resized = new Mat();

@@ -900,6 +900,9 @@ function bindUi() {
     if (!video) continue;
     video.addEventListener("loadedmetadata", () => {
       video.playbackRate = state.playbackRate;
+      const portrait = video.videoHeight > video.videoWidth;
+      video.classList.toggle("portrait", portrait);
+      video.closest(".swing-frame")?.classList.toggle("portrait", portrait);
       drawSwingOverlays();
     });
     video.addEventListener("timeupdate", syncSwingVideos);

@@ -34,6 +34,8 @@ public sealed class DashboardForm : Form
     private readonly TextBox _novaHost;
     private readonly ComboBox _faceOnCam;
     private readonly ComboBox _dtlCam;
+    private readonly ComboBox _faceOnOrient;
+    private readonly ComboBox _dtlOrient;
     private readonly ComboBox _clipRes;
     private readonly NumericUpDown _clipFps;
     private readonly NumericUpDown _portBox;
@@ -270,6 +272,8 @@ public sealed class DashboardForm : Form
             Location = new Point(350, 458),
             Width = 150
         };
+        _faceOnOrient = MakeOrientationCombo(_settings.Current.CameraFaceOnRotation);
+        _dtlOrient = MakeOrientationCombo(_settings.Current.CameraDtlRotation);
         PopulateCameraCombos();
 
         var resLabel = new Label { Text = "Resolution", Location = new Point(20, 496), AutoSize = true };
@@ -297,6 +301,8 @@ public sealed class DashboardForm : Form
         {
             _settings.Current.CameraFaceOnDeviceId = SelectedCameraId(_faceOnCam);
             _settings.Current.CameraDtlDeviceId = SelectedCameraId(_dtlCam);
+            _settings.Current.CameraFaceOnRotation = SelectedRotation(_faceOnOrient);
+            _settings.Current.CameraDtlRotation = SelectedRotation(_dtlOrient);
             if (_clipRes.SelectedItem is ResItem res)
             {
                 _settings.Current.ClipWidth = res.Width;
@@ -305,7 +311,7 @@ public sealed class DashboardForm : Form
             _settings.Current.ClipFps = (int)_clipFps.Value;
             _settings.Save();
             _cameras.ApplySettingsAndRestart();
-            _state.LogAction($"cams:saved({_settings.Current.ClipWidth}x{_settings.Current.ClipHeight}@{_settings.Current.ClipFps})");
+            _state.LogAction($"cams:saved({_settings.Current.ClipWidth}x{_settings.Current.ClipHeight}@{_settings.Current.ClipFps}, face {CameraOrientation.Label(_settings.Current.CameraFaceOnRotation)}, dtl {CameraOrientation.Label(_settings.Current.CameraDtlRotation)})");
         };
         var refreshCamsBtn = MakeButton("Refresh cams", 130, 528, 110);
         refreshCamsBtn.Click += (_, _) => PopulateCameraCombos();
@@ -434,14 +440,16 @@ public sealed class DashboardForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScroll = false;
 
-        foreach (var label in new[] { subtitle, _urlLabel, _pinLabel, _statusLabel, _healthLabel, _novaLabel, _lastShotLabel, _clipsLabel, portLabel, novaHostLabel, faceLabel, dtlLabel, resLabel, fpsLabel, testLabel })
+        var faceOrientLabel = new Label { Text = "Face-on view", AutoSize = true };
+        var dtlOrientLabel = new Label { Text = "DTL view", AutoSize = true };
+        foreach (var label in new[] { subtitle, _urlLabel, _pinLabel, _statusLabel, _healthLabel, _novaLabel, _lastShotLabel, _clipsLabel, portLabel, novaHostLabel, faceLabel, dtlLabel, faceOrientLabel, dtlOrientLabel, resLabel, fpsLabel, testLabel })
         {
             label.AutoSize = true;
             label.MaximumSize = Size.Empty;
             label.Margin = new Padding(3, 6, 8, 3);
         }
 
-        foreach (var box in new Control[] { _autostart, _pauseRemote, _novaEnabled, _clipsEnabled, _portBox, _novaHost, _faceOnCam, _dtlCam, _clipRes, _clipFps, _testAction })
+        foreach (var box in new Control[] { _autostart, _pauseRemote, _novaEnabled, _clipsEnabled, _portBox, _novaHost, _faceOnCam, _dtlCam, _faceOnOrient, _dtlOrient, _clipRes, _clipFps, _testAction })
         {
             box.Margin = new Padding(3, 5, 10, 3);
         }
@@ -450,6 +458,8 @@ public sealed class DashboardForm : Form
         _novaHost.Width = 220;
         _faceOnCam.Width = 300;
         _dtlCam.Width = 300;
+        _faceOnOrient.Width = 220;
+        _dtlOrient.Width = 220;
         _clipRes.Width = 150;
         _testAction.Width = 240;
         _qr.Margin = new Padding(3, 3, 16, 3);
@@ -485,7 +495,9 @@ public sealed class DashboardForm : Form
         _leftColumn.Controls.Add(Row(novaHostLabel, _novaHost, saveNovaBtn));
         _leftColumn.Controls.Add(Row(_clipsEnabled, _clipsLabel));
         _leftColumn.Controls.Add(Row(faceLabel, _faceOnCam));
+        _leftColumn.Controls.Add(Row(faceOrientLabel, _faceOnOrient));
         _leftColumn.Controls.Add(Row(dtlLabel, _dtlCam));
+        _leftColumn.Controls.Add(Row(dtlOrientLabel, _dtlOrient));
         _leftColumn.Controls.Add(Row(resLabel, _clipRes, fpsLabel, _clipFps));
         _leftColumn.Controls.Add(Row(saveCamsBtn, refreshCamsBtn, testClipBtn, openClipsBtn));
         _leftColumn.Controls.Add(Row(copyBtn, openBtn, firewallBtn, helpBtn));
@@ -813,6 +825,9 @@ public sealed class DashboardForm : Form
         var comboWidth = Math.Clamp(contentWidth - Px(150), Px(180), Px(460));
         _faceOnCam.Width = comboWidth;
         _dtlCam.Width = comboWidth;
+        var orientWidth = Math.Clamp(contentWidth - Px(160), Px(180), Px(280));
+        _faceOnOrient.Width = orientWidth;
+        _dtlOrient.Width = orientWidth;
         _urlLabel.MaximumSize = new Size(Math.Max(Px(220), contentWidth - _qr.Width - Px(40)), 0);
         _clipsLabel.MaximumSize = new Size(Math.Max(Px(200), contentWidth - Px(150)), 0);
         _lastShotLabel.MaximumSize = new Size(contentWidth, 0);
@@ -910,6 +925,39 @@ public sealed class DashboardForm : Form
     private sealed record ResItem(int Width, int Height)
     {
         public override string ToString() => $"{Width}x{Height}";
+    }
+
+    private static ComboBox MakeOrientationCombo(int degrees)
+    {
+        var box = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 220
+        };
+        var selected = CameraOrientation.Normalize(degrees);
+        foreach (var value in new[] { CameraOrientation.Landscape, CameraOrientation.PortraitRight, CameraOrientation.PortraitLeft, CameraOrientation.UpsideDown })
+        {
+            box.Items.Add(new OrientItem(value, CameraOrientation.Label(value)));
+            if (value == selected)
+            {
+                box.SelectedIndex = box.Items.Count - 1;
+            }
+        }
+
+        if (box.SelectedIndex < 0)
+        {
+            box.SelectedIndex = 0;
+        }
+
+        return box;
+    }
+
+    private static int SelectedRotation(ComboBox box) =>
+        box.SelectedItem is OrientItem item ? item.Degrees : CameraOrientation.Landscape;
+
+    private sealed record OrientItem(int Degrees, string Label)
+    {
+        public override string ToString() => Label;
     }
 
     private string BuildHealthText()
