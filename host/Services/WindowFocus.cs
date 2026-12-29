@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -16,12 +17,11 @@ public static class WindowFocus
         hwnd = IntPtr.Zero;
         detail = "sim window not found";
 
-        foreach (var profile in profiles.Profiles.Values)
+        foreach (var profile in profiles.InPriorityOrder())
         {
             if (TryFindRunning(profile, out hwnd, out detail))
             {
-                ForceForeground(hwnd);
-                Thread.Sleep(40);
+                EnsureForeground(hwnd);
                 return true;
             }
         }
@@ -36,18 +36,57 @@ public static class WindowFocus
             return false;
         }
 
-        ForceForeground(hwnd);
-        Thread.Sleep(40);
+        EnsureForeground(hwnd);
         return true;
     }
 
+    private static void EnsureForeground(IntPtr hwnd)
+    {
+        if (GetForegroundWindow() == hwnd)
+        {
+            return;
+        }
+
+        ForceForeground(hwnd);
+        Thread.Sleep(40); // let the focus change settle before keys are sent
+    }
+
+    // Listing every process and window is slow, and trackpad drags ask many times a second.
+    private const long LookupCacheMs = 1000;
+    private static readonly ConcurrentDictionary<string, Lookup> LookupCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed record Lookup(long AtMs, IntPtr Hwnd, string Detail);
+
     public static bool TryFindRunning(SimProfile profile, out IntPtr hwnd, out string detail)
+    {
+        if (!LookupCache.TryGetValue(profile.Id, out var hit) ||
+            Environment.TickCount64 - hit.AtMs > LookupCacheMs ||
+            (hit.Hwnd != IntPtr.Zero && !IsWindow(hit.Hwnd)))
+        {
+            var found = FindRunning(profile, out var h, out var d);
+            hit = new Lookup(Environment.TickCount64, found ? h : IntPtr.Zero, d);
+            LookupCache[profile.Id] = hit;
+        }
+
+        hwnd = hit.Hwnd;
+        detail = hit.Detail;
+        return hwnd != IntPtr.Zero;
+    }
+
+    private static bool FindRunning(SimProfile profile, out IntPtr hwnd, out string detail)
     {
         hwnd = IntPtr.Zero;
         detail = $"no window for {profile.Id}";
 
-        // 1) Native sim process / title on this PC
-        if (TryMatchProcesses(profile.ProcessNames, profile.WindowTitleContains, profile.DisplayName, "native",
+        // 1) Native sim process on this PC. Checked before titles so a browser tab or folder
+        //    that merely mentions the sim cannot take the keys while the sim is running.
+        if (TryMatchProcesses(profile.ProcessNames, [], profile.DisplayName, "native",
+                out hwnd, out detail))
+        {
+            return true;
+        }
+
+        if (TryMatchProcesses([], profile.WindowTitleContains, profile.DisplayName, "native",
                 out hwnd, out detail))
         {
             return true;
@@ -201,7 +240,12 @@ public static class WindowFocus
                 _ = AttachThreadInput(currentThread, targetThread, true);
             }
 
-            _ = ShowWindow(hwnd, 9); // SW_RESTORE
+            // SW_RESTORE would also shrink a maximized sim, so only use it on a minimized one.
+            if (IsIconic(hwnd))
+            {
+                _ = ShowWindow(hwnd, 9); // SW_RESTORE
+            }
+
             _ = SetForegroundWindow(hwnd);
             _ = BringWindowToTop(hwnd);
         }
@@ -223,6 +267,12 @@ public static class WindowFocus
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);

@@ -90,4 +90,16 @@ public class ProfileServiceTests
             Assert.True(svc.Profiles["pureplay"].Actions.ContainsKey(action), $"pureplay missing {action}");
         }
     }
+
+    [Fact]
+    public void InPriorityOrder_puts_manual_choice_first()
+    {
+        var svc = new ProfileService();
+        svc.LoadFromDirectory(ProfilesDir);
+        svc.SetManualOverride("pureplay");
+        Assert.Equal("pureplay", svc.InPriorityOrder().First().Id);
+
+        svc.SetManualOverride("auto");
+        Assert.Equal(2, svc.InPriorityOrder().Count());
+    }
 }

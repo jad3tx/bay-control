@@ -191,7 +191,7 @@ if (-not $FromSource) {
     try {
         if (-not $SkipTests) {
             Write-Host "Running tests..."
-            dotnet test BayControl.slnx -c Release -v q
+            dotnet test tests/BayControl.Tests.csproj -c Release -v q
             if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
         }
 

@@ -46,8 +46,14 @@ if (-not $NoFirewall) {
     $ruleName = "Bay Control 8787"
     $arg = "advfirewall firewall add rule name=`"$ruleName`" dir=in action=allow protocol=TCP localport=8787 profile=private,domain"
     try {
-        Start-Process -FileName "netsh" -ArgumentList $arg -Verb RunAs -Wait -WindowStyle Hidden
-        Write-Host "Firewall: attempted rule '$ruleName' (approve UAC if prompted)"
+        if (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue) {
+            Write-Host "Firewall: rule '$ruleName' already present"
+        } else {
+            Write-Host "Firewall: adding rule '$ruleName' (approve the Windows prompt)"
+            $netsh = Start-Process -FilePath "netsh" -ArgumentList $arg -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+            if ($netsh.ExitCode -ne 0) { throw "netsh exited with code $($netsh.ExitCode)" }
+            Write-Host "Firewall: rule added"
+        }
     } catch {
         Write-Warning "Firewall rule not added. Use 'Add firewall rule' in the Bay Control dashboard."
     }

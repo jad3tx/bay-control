@@ -67,6 +67,11 @@ public sealed class ProfileService
         _manualOverrideId = profileId;
     }
 
+    /// <summary>All profiles, with the manually chosen one first.</summary>
+    public IEnumerable<SimProfile> InPriorityOrder() =>
+        _profiles.Values.OrderByDescending(p =>
+            string.Equals(p.Id, _manualOverrideId, StringComparison.OrdinalIgnoreCase));
+
     public SimProfile? ResolveActive(string? processName, string? windowTitle)
     {
         // Focus safety: never treat a non-sim window as active, even with manual override.

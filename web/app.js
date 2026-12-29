@@ -96,7 +96,9 @@ async function authenticate() {
   });
   const data = await res.json();
   if (!res.ok || !data.ok) {
-    throw new Error("Invalid PIN or token");
+    const err = new Error("Invalid PIN or token");
+    err.unauthorized = true;
+    throw err;
   }
   state.token = data.token;
   localStorage.setItem("baycontrol_token", state.token);
@@ -144,10 +146,17 @@ function scheduleReconnect() {
     try {
       await authenticate();
       connectWs();
-    } catch {
-      scheduleReconnect();
+    } catch (err) {
+      if (err.unauthorized) showPinGate();
+      else scheduleReconnect();
     }
   }, 1500);
+}
+
+function showPinGate() {
+  els.authGate.classList.remove("hidden");
+  els.controller.classList.add("hidden");
+  setStatus("PIN required", "warn");
 }
 
 function send(payload) {
@@ -208,7 +217,17 @@ function applyStatus(msg) {
     bookmarkEl.dataset.shown = "1";
   }
 
-  if (Array.isArray(profiles)) {
+  // Status arrives every second or so. Rebuilding buttons that have not changed would drop a tap
+  // in progress and close an open profile menu.
+  const padsKey = JSON.stringify([profiles, activeProfileId]);
+  const padsChanged = padsKey !== state.padsKey;
+  state.padsKey = padsKey;
+
+  if (!padsChanged) {
+    if (document.activeElement !== els.profileSelect) {
+      els.profileSelect.value = manualOverrideId || "auto";
+    }
+  } else if (Array.isArray(profiles)) {
     state.profiles = Object.fromEntries(profiles.map((p) => {
       const id = pick(p, "id", "Id");
       return [id, {
@@ -217,14 +236,13 @@ function applyStatus(msg) {
         actions: pick(p, "actions", "Actions") || {}
       }];
     }).filter(([id]) => !!id));
-    const current = els.profileSelect.value;
     els.profileSelect.innerHTML = `<option value="auto">Auto-detect</option>` +
       profiles.map((p) => {
         const id = pick(p, "id", "Id");
         const name = pick(p, "displayName", "DisplayName");
         return `<option value="${id}">${name}</option>`;
       }).join("");
-    els.profileSelect.value = manualOverrideId || current || "auto";
+    els.profileSelect.value = manualOverrideId || "auto";
     const firstId = pick(profiles[0], "id", "Id");
     renderAllPads(activeProfileId || firstId);
   } else if (activeProfileId) {
@@ -1014,6 +1032,18 @@ function bindTrackpad() {
   const el = els.trackpad;
   let last = null;
   let moved = false;
+  let pendingX = 0;
+  let pendingY = 0;
+  let frame = null;
+
+  // One message per screen refresh, however fast the phone reports touches.
+  const flush = () => {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    if (pendingX || pendingY) send({ type: "mouse_move", dx: pendingX, dy: pendingY });
+    pendingX = 0;
+    pendingY = 0;
+  };
 
   const onDown = (x, y) => {
     last = { x, y };
@@ -1025,11 +1055,14 @@ function bindTrackpad() {
     const dy = Math.round(y - last.y);
     if (Math.abs(dx) > 0 || Math.abs(dy) > 0) {
       moved = true;
-      send({ type: "mouse_move", dx, dy });
-      last = { x, y };
+      pendingX += dx;
+      pendingY += dy;
+      if (frame === null) frame = requestAnimationFrame(flush);
+      last = { x: last.x + dx, y: last.y + dy };
     }
   };
   const onUp = () => {
+    flush();
     if (last && !moved) send({ type: "mouse_click", button: "left" });
     last = null;
   };
@@ -1057,9 +1090,7 @@ async function boot() {
     els.controller.classList.remove("hidden");
     connectWs();
   } catch {
-    els.authGate.classList.remove("hidden");
-    els.controller.classList.add("hidden");
-    setStatus("PIN required", "warn");
+    showPinGate();
   }
 
   els.pinForm.addEventListener("submit", async (e) => {

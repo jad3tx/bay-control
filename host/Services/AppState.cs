@@ -11,6 +11,8 @@ public sealed class AppState
     public event Action? Changed;
 
     public bool RemotePaused => Interlocked.CompareExchange(ref _pausedRemote, 0, 0) == 1;
+    /// <summary>Why the web server is not listening, or null when it is.</summary>
+    public string? ListenError { get; set; }
     public int ConnectedClients => _clients.Count;
     public IReadOnlyList<string> RecentActions => _recentActions.ToArray();
 

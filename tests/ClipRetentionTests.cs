@@ -60,4 +60,14 @@ public class ClipRetentionTests
             try { Directory.Delete(dir, true); } catch { /* ignore */ }
         }
     }
+
+    [Theory]
+    [InlineData(-3000, 3000)] // full pre-roll
+    [InlineData(-800, 800)]   // camera had only just started
+    [InlineData(200, 0)]      // first frame after impact
+    public void ImpactOffset_is_measured_from_the_first_saved_frame(int firstFrameMs, int expected)
+    {
+        var impact = DateTimeOffset.UtcNow;
+        Assert.Equal(expected, ClipPipeline.ImpactOffsetMs(impact, impact.AddMilliseconds(firstFrameMs), 6000));
+    }
 }

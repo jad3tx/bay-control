@@ -18,7 +18,8 @@ public sealed class FocusGuard(ProfileService profiles)
             _ = GetWindowThreadProcessId(hwnd, out var pid);
             try
             {
-                processName = Process.GetProcessById((int)pid).ProcessName;
+                using var process = Process.GetProcessById((int)pid);
+                processName = process.ProcessName;
             }
             catch
             {
@@ -36,7 +37,7 @@ public sealed class FocusGuard(ProfileService profiles)
         // Same-PC browser testing: Bay Control UI steals focus on tap, but the sim
         // (or an RDP window titled like GSPro) is still running. Report as active so
         // the phone UI stays armed; injection will refocus before SendInput.
-        foreach (var profile in profiles.Profiles.Values)
+        foreach (var profile in profiles.InPriorityOrder())
         {
             if (WindowFocus.TryFindRunning(profile, out _, out var detail))
             {

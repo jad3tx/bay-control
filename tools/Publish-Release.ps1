@@ -82,9 +82,9 @@ if (-not $SkipTests) {
     Write-Host ""
     Write-Host "Running tests…"
     if ($DryRun) {
-        Write-Host "[DryRun] would: dotnet test BayControl.slnx -c Release -v q"
+        Write-Host "[DryRun] would: dotnet test tests/BayControl.Tests.csproj -c Release -v q"
     } else {
-        dotnet test BayControl.slnx -c Release -v q
+        dotnet test tests/BayControl.Tests.csproj -c Release -v q
         if ($LASTEXITCODE -ne 0) { throw "Tests failed." }
         Write-Host "Tests passed." -ForegroundColor Green
     }
