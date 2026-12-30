@@ -102,4 +102,17 @@ public class ProfileServiceTests
         svc.SetManualOverride("auto");
         Assert.Equal(2, svc.InPriorityOrder().Count());
     }
+
+    [Fact]
+    public void IsSimProcess_ignores_browsers_and_remote_desktop()
+    {
+        var svc = new ProfileService();
+        svc.LoadFromDirectory(ProfilesDir);
+
+        Assert.True(svc.IsSimProcess("GSPro"));
+        Assert.True(svc.IsSimProcess("PurePlay"));
+        Assert.False(svc.IsSimProcess("chrome"));
+        Assert.False(svc.IsSimProcess("mstsc"));
+        Assert.False(svc.IsSimProcess(null));
+    }
 }

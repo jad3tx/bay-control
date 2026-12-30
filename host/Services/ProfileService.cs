@@ -97,6 +97,15 @@ public sealed class ProfileService
         return _profiles.Values.FirstOrDefault();
     }
 
+    /// <summary>The manually chosen profile, or the detected one when set to auto.</summary>
+    public SimProfile Resolve(SimProfile detected) =>
+        _manualOverrideId is not null && _profiles.TryGetValue(_manualOverrideId, out var forced) ? forced : detected;
+
+    /// <summary>True when the program itself is a sim, not just a window that mentions one.</summary>
+    public bool IsSimProcess(string? processName) =>
+        processName is not null && _profiles.Values.Any(p =>
+            p.ProcessNames.Any(n => processName.Contains(n, StringComparison.OrdinalIgnoreCase)));
+
     public bool LooksLikeSim(string? processName, string? windowTitle) =>
         _profiles.Values.Any(p => MatchesProfile(p, processName, windowTitle));
 

@@ -77,7 +77,7 @@ function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.classList.remove("hidden");
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => els.toast.classList.add("hidden"), 1800);
+  showToast._t = setTimeout(() => els.toast.classList.add("hidden"), Math.max(1800, msg.length * 60));
 }
 
 function setStatus(text, kind = "ok") {
@@ -843,6 +843,8 @@ function bindHoldRepeat(btn) {
   btn.addEventListener("pointercancel", clear);
   btn.addEventListener("pointerleave", clear);
   btn.addEventListener("lostpointercapture", clear);
+  // On the sim PC the first press brings the sim in front, so the release never reaches this page.
+  window.addEventListener("blur", clear);
 }
 
 function bindHoldConfirm(btn) {
