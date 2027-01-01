@@ -36,6 +36,7 @@ public sealed class PairingService
 
     public string GetLanIp()
     {
+        var candidates = new List<LanAddress>();
         try
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -51,23 +52,47 @@ public sealed class PairingService
                 }
 
                 var props = ni.GetIPProperties();
+                var hasGateway = props.GatewayAddresses.Any(g =>
+                    g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+                var isVirtual = LooksVirtual($"{ni.Name} {ni.Description}");
                 foreach (var addr in props.UnicastAddresses)
                 {
                     if (addr.Address.AddressFamily == AddressFamily.InterNetwork &&
                         !IPAddress.IsLoopback(addr.Address))
                     {
-                        return addr.Address.ToString();
+                        candidates.Add(new LanAddress(addr.Address.ToString(), hasGateway, isVirtual));
                     }
                 }
             }
         }
         catch
         {
-            // Fall through.
+            // Use whatever was collected before the failure.
         }
 
-        return "127.0.0.1";
+        return PickLanIp(candidates);
     }
+
+    /// <summary>
+    /// Picks the address a phone can reach. Hyper-V, WSL, VirtualBox and VPN adapters are often
+    /// listed before the real network card, so the first address found is not good enough.
+    /// </summary>
+    public static string PickLanIp(IEnumerable<LanAddress> candidates) =>
+        candidates
+            .Where(c => !c.Address.StartsWith("169.254.", StringComparison.Ordinal))
+            .OrderByDescending(c => c.HasGateway)
+            .ThenBy(c => c.IsVirtual)
+            .Select(c => c.Address)
+            .FirstOrDefault() ?? "127.0.0.1";
+
+    private static readonly string[] VirtualAdapterMarkers =
+    [
+        "virtual", "hyper-v", "vethernet", "vmware", "wsl", "docker", "vpn", "tap-",
+        "wintun", "wireguard", "tailscale", "zerotier"
+    ];
+
+    public static bool LooksVirtual(string adapterName) =>
+        VirtualAdapterMarkers.Any(m => adapterName.Contains(m, StringComparison.OrdinalIgnoreCase));
 
     public string GetControllerUrl() => $"http://{GetLanIp()}:{Port}/?t={Token}";
 
@@ -90,3 +115,5 @@ public sealed class PairingService
         return qr.GetGraphic(8);
     }
 }
+
+public sealed record LanAddress(string Address, bool HasGateway, bool IsVirtual);

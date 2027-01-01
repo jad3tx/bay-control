@@ -33,6 +33,15 @@ internal static class Program
             port = 8787;
         }
 
+        // A second copy cannot listen on the same port, so bring the running one to the front instead.
+        using var showSignal = new EventWaitHandle(
+            false, EventResetMode.AutoReset, $@"Local\BayControl.Show.{port}", out var isFirstInstance);
+        if (!isFirstInstance)
+        {
+            showSignal.Set();
+            return;
+        }
+
         var pairing = new PairingService(port, settings.Current.Pin, settings.Current.Token);
         settings.Current.Port = pairing.Port;
         settings.Current.Pin = pairing.Pin;
@@ -100,8 +109,6 @@ internal static class Program
         {
             AutostartService.SetEnabled(false);
         }
-
-        using var cts = new CancellationTokenSource();
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -445,7 +452,21 @@ internal static class Program
             FileProvider = new PhysicalFileProvider(webRoot)
         });
 
-        var webTask = app.RunAsync(cts.Token);
+        try
+        {
+            app.StartAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            state.ListenError = ex.Message;
+            MessageBox.Show(
+                $"Phones cannot connect: Bay Control could not open port {pairing.Port}.\n\n{ex.Message}\n\n" +
+                "Close the program using that port, or save a different port on the next screen and restart Bay Control.",
+                "Bay Control",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+
         launch.Start();
         cameras.ApplySettingsAndRestart();
 
@@ -458,11 +479,7 @@ internal static class Program
         var dashboard = new DashboardForm(
             pairing, state, settings, profiles, input, profilesDir,
             shots, launch, cameras, clipPipeline, clipStore,
-            () =>
-            {
-                cts.Cancel();
-                Application.Exit();
-            });
+            Application.Exit);
 
         var broadcastTimer = new System.Windows.Forms.Timer { Interval = 1500 };
         broadcastTimer.Tick += async (_, _) =>
@@ -473,14 +490,17 @@ internal static class Program
         broadcastTimer.Start();
 
         dashboard.ShowDashboard();
+        var showWait = ThreadPool.RegisterWaitForSingleObject(
+            showSignal, (_, _) => dashboard.BeginInvoke(dashboard.ShowDashboard), null, Timeout.Infinite, false);
         Application.Run();
 
+        showWait.Unregister(null);
         broadcastTimer.Stop();
         launch.Stop();
         cameras.Dispose();
         swingAnalysis.Dispose();
-        cts.Cancel();
-        try { webTask.GetAwaiter().GetResult(); }
+        using var stopTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        try { app.StopAsync(stopTimeout.Token).GetAwaiter().GetResult(); }
         catch { /* shutting down */ }
     }
 

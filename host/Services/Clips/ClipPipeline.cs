@@ -59,6 +59,13 @@ public sealed class ClipPipeline
         _ => 0
     };
 
+    /// <summary>
+    /// Where impact falls in the saved clip. It is earlier than the pre-roll setting when the
+    /// camera had not been running long enough to fill the whole pre-roll.
+    /// </summary>
+    public static int ImpactOffsetMs(DateTimeOffset impact, DateTimeOffset firstFrame, int durationMs) =>
+        (int)Math.Clamp((impact - firstFrame).TotalMilliseconds, 0, durationMs);
+
     /// <summary>QA helper — synthesize a shot-timed clip from current buffers.</summary>
     public void TestCapture()
     {
@@ -127,7 +134,7 @@ public sealed class ClipPipeline
                     session.Role,
                     temp,
                     durationMs,
-                    impactOffsetMs: pre,
+                    impactOffsetMs: ImpactOffsetMs(impact, frames[0].Timestamp, durationMs),
                     shot);
 
                 _store.EnforceRetention(

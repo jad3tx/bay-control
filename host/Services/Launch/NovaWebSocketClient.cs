@@ -49,6 +49,7 @@ public sealed class NovaWebSocketClient
         _loopCts?.Dispose();
         _loopCts = null;
         _loopTask = null;
+        SetStatus(new AdapterStatus("stopped", "Nova client stopped"));
     }
 
     private async Task RunLoopAsync(CancellationToken ct)
@@ -99,8 +100,9 @@ public sealed class NovaWebSocketClient
                 }
 
                 SetStatus(new AdapterStatus("disconnected", "Nova socket closed — reconnecting"));
+                await Task.Delay(delayMs, ct);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (Exception) when (ct.IsCancellationRequested)
             {
                 break;
             }
@@ -111,8 +113,6 @@ public sealed class NovaWebSocketClient
                 delayMs = Math.Min(delayMs * 2, 15_000);
             }
         }
-
-        SetStatus(new AdapterStatus("stopped", "Nova client stopped"));
     }
 
     private void HandleMessage(string json)

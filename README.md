@@ -58,7 +58,7 @@ Requirements: Windows 11, [.NET 8 SDK](https://dotnet.microsoft.com/download).
 
 ```powershell
 dotnet run --project host
-dotnet test
+dotnet test tests
 dotnet publish host/BayControl.Host.csproj -c Release -r win-x64 --self-contained true -o artifacts/BayControl
 ```
 

@@ -11,17 +11,82 @@ namespace BayControl.Host.Services;
 /// </summary>
 public static class WindowFocus
 {
-    public static bool TryFocusSim(ProfileService profiles, out IntPtr hwnd, out string detail)
-    {
-        hwnd = IntPtr.Zero;
-        detail = "sim window not found";
+    // Listing every process and window is slow, and trackpad drags ask many times a second.
+    private const long LookupCacheMs = 1000;
+    private static readonly object LookupGate = new();
+    private static SimWindow? _lastFound;
+    private static string? _lastKey;
+    private static long _lastLookupMs;
 
-        foreach (var profile in profiles.Profiles.Values)
+    /// <summary>
+    /// Finds the sim to control. Each kind of match is tried for every profile before the next kind,
+    /// so an open Remote Desktop window or a similarly named tab never beats a sim running on this PC.
+    /// </summary>
+    public static SimWindow? FindSim(IEnumerable<SimProfile> profiles)
+    {
+        var ordered = profiles.ToList();
+        var key = string.Join('|', ordered.Select(p => p.Id));
+        lock (LookupGate)
         {
-            if (TryFindRunning(profile, out hwnd, out detail))
+            if (key == _lastKey &&
+                Environment.TickCount64 - _lastLookupMs <= LookupCacheMs &&
+                (_lastFound is null || IsWindow(_lastFound.Hwnd)))
             {
-                ForceForeground(hwnd);
-                Thread.Sleep(40);
+                return _lastFound;
+            }
+
+            _lastFound = Search(ordered);
+            _lastKey = key;
+            _lastLookupMs = Environment.TickCount64;
+            return _lastFound;
+        }
+    }
+
+    private static SimWindow? Search(IReadOnlyList<SimProfile> profiles)
+    {
+        Func<SimProfile, (bool Found, IntPtr Hwnd, string Detail)>[] kinds =
+        [
+            p => (TryMatchProcesses(p.ProcessNames, [], p.DisplayName, "process", out var h, out var d), h, d),
+            p => (TryMatchProcesses([], p.WindowTitleContains, p.DisplayName, "title", out var h, out var d), h, d),
+            p => (TryEnumTitles(p.WindowTitleContains, p.DisplayName, "enum", out var h, out var d), h, d),
+            p => (TryMatchProcesses(p.ForwardProcessNames, p.ForwardWindowTitleContains, p.DisplayName, "RDP forward",
+                out var h, out var d), h, d),
+            p => (TryEnumTitles(p.ForwardWindowTitleContains, p.DisplayName, "RDP enum", out var h, out var d), h, d)
+        ];
+
+        foreach (var kind in kinds)
+        {
+            foreach (var profile in profiles)
+            {
+                var (found, hwnd, detail) = kind(profile);
+                if (found)
+                {
+                    return new SimWindow(profile, hwnd, detail);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Brings the window to the front and confirms it got there. Windows can refuse, and keys sent
+    /// after a refusal would land in whatever is in front, such as the browser that was clicked.
+    /// </summary>
+    public static bool BringToFront(IntPtr hwnd)
+    {
+        if (IsInFront(hwnd))
+        {
+            return true;
+        }
+
+        ForceForeground(hwnd);
+        for (var i = 0; i < 25; i++)
+        {
+            Thread.Sleep(20);
+            if (IsInFront(hwnd))
+            {
+                Thread.Sleep(20); // let the focus change settle before keys are sent
                 return true;
             }
         }
@@ -29,49 +94,18 @@ public static class WindowFocus
         return false;
     }
 
-    public static bool TryFocusProfile(SimProfile profile, out IntPtr hwnd, out string detail)
+    private static bool IsInFront(IntPtr hwnd)
     {
-        if (!TryFindRunning(profile, out hwnd, out detail))
-        {
-            return false;
-        }
-
-        ForceForeground(hwnd);
-        Thread.Sleep(40);
-        return true;
-    }
-
-    public static bool TryFindRunning(SimProfile profile, out IntPtr hwnd, out string detail)
-    {
-        hwnd = IntPtr.Zero;
-        detail = $"no window for {profile.Id}";
-
-        // 1) Native sim process / title on this PC
-        if (TryMatchProcesses(profile.ProcessNames, profile.WindowTitleContains, profile.DisplayName, "native",
-                out hwnd, out detail))
+        var foreground = GetForegroundWindow();
+        if (foreground == hwnd)
         {
             return true;
         }
 
-        // 2) Remote Desktop client forwarding (GSPro/Pureplay inside an RDP session)
-        if (TryMatchProcesses(profile.ForwardProcessNames, profile.ForwardWindowTitleContains, profile.DisplayName,
-                "RDP forward", out hwnd, out detail))
-        {
-            return true;
-        }
-
-        // 3) Enumerate top-level windows (title match)
-        if (TryEnumTitles(profile.WindowTitleContains, profile.DisplayName, "enum", out hwnd, out detail))
-        {
-            return true;
-        }
-
-        if (TryEnumTitles(profile.ForwardWindowTitleContains, profile.DisplayName, "RDP enum", out hwnd, out detail))
-        {
-            return true;
-        }
-
-        return false;
+        // The sim may put its own dialog or splash window in front of its main window.
+        _ = GetWindowThreadProcessId(foreground, out var foregroundPid);
+        _ = GetWindowThreadProcessId(hwnd, out var pid);
+        return pid != 0 && pid == foregroundPid;
     }
 
     private static bool TryMatchProcesses(
@@ -201,7 +235,12 @@ public static class WindowFocus
                 _ = AttachThreadInput(currentThread, targetThread, true);
             }
 
-            _ = ShowWindow(hwnd, 9); // SW_RESTORE
+            // SW_RESTORE would also shrink a maximized sim, so only use it on a minimized one.
+            if (IsIconic(hwnd))
+            {
+                _ = ShowWindow(hwnd, 9); // SW_RESTORE
+            }
+
             _ = SetForegroundWindow(hwnd);
             _ = BringWindowToTop(hwnd);
         }
@@ -223,6 +262,12 @@ public static class WindowFocus
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
@@ -251,3 +296,5 @@ public static class WindowFocus
     [DllImport("user32.dll")]
     private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 }
+
+public sealed record SimWindow(SimProfile Profile, IntPtr Hwnd, string Detail);

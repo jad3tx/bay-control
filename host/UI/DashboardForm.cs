@@ -962,6 +962,11 @@ public sealed class DashboardForm : Form
 
     private string BuildHealthText()
     {
+        if (_state.ListenError is not null)
+        {
+            return $"Health: port {_pairing.Port} is unavailable — save another port and restart";
+        }
+
         var ip = _pairing.GetLanIp();
         if (ip is "127.0.0.1")
         {

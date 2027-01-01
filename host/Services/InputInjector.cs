@@ -5,6 +5,9 @@ namespace BayControl.Host.Services;
 
 public sealed class InputInjector
 {
+    private const int DefaultHoldMs = 35;
+    private const int MaxHoldMs = 2000;
+
     private readonly object _gate = new();
 
     private const uint InputKeyboard = 1;
@@ -65,6 +68,12 @@ public sealed class InputInjector
             }
 
             inputs.Add(KeyEvent(main.Value, down: true));
+            Dispatch(inputs);
+
+            // Games sample the keyboard once per frame, so a press needs to last longer than a frame.
+            Thread.Sleep(HoldDuration(mapping));
+
+            inputs.Clear();
             inputs.Add(KeyEvent(main.Value, down: false));
 
             for (var i = modifiers.Count - 1; i >= 0; i--)
@@ -75,6 +84,9 @@ public sealed class InputInjector
             Dispatch(inputs);
         }
     }
+
+    public static int HoldDuration(ActionMapping mapping) =>
+        mapping.HoldMs > 0 ? Math.Min(mapping.HoldMs, MaxHoldMs) : DefaultHoldMs;
 
     public void MouseMove(int dx, int dy)
     {
@@ -244,9 +256,9 @@ public sealed class InputInjector
         };
     }
 
-    private static bool IsExtended(ushort vk) =>
+    // Ctrl and Alt are left out: with the extended flag they become Right Ctrl and AltGr.
+    public static bool IsExtended(ushort vk) =>
         vk is VirtualKeys.Left or VirtualKeys.Right or VirtualKeys.Up or VirtualKeys.Down
-            or VirtualKeys.Control or VirtualKeys.Menu
             or 0x21 or 0x22 or 0x23 or 0x24 or 0x2D or 0x2E; // prior/next/end/home/ins/del
 
     public static ushort MapKey(string key) => key.ToLowerInvariant() switch

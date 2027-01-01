@@ -67,6 +67,11 @@ public sealed class ProfileService
         _manualOverrideId = profileId;
     }
 
+    /// <summary>All profiles, with the manually chosen one first.</summary>
+    public IEnumerable<SimProfile> InPriorityOrder() =>
+        _profiles.Values.OrderByDescending(p =>
+            string.Equals(p.Id, _manualOverrideId, StringComparison.OrdinalIgnoreCase));
+
     public SimProfile? ResolveActive(string? processName, string? windowTitle)
     {
         // Focus safety: never treat a non-sim window as active, even with manual override.
@@ -91,6 +96,15 @@ public sealed class ProfileService
         // A known sim is focused but process/title didn't map cleanly — fall back to first profile.
         return _profiles.Values.FirstOrDefault();
     }
+
+    /// <summary>The manually chosen profile, or the detected one when set to auto.</summary>
+    public SimProfile Resolve(SimProfile detected) =>
+        _manualOverrideId is not null && _profiles.TryGetValue(_manualOverrideId, out var forced) ? forced : detected;
+
+    /// <summary>True when the program itself is a sim, not just a window that mentions one.</summary>
+    public bool IsSimProcess(string? processName) =>
+        processName is not null && _profiles.Values.Any(p =>
+            p.ProcessNames.Any(n => processName.Contains(n, StringComparison.OrdinalIgnoreCase)));
 
     public bool LooksLikeSim(string? processName, string? windowTitle) =>
         _profiles.Values.Any(p => MatchesProfile(p, processName, windowTitle));

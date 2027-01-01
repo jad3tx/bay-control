@@ -4,6 +4,7 @@
 
 - Confirm phone and PC are on the **same Wi‑Fi** (not Guest).
 - On the PC dashboard, click **Add firewall rule**, then retry.
+- In Windows Settings → Network & internet, open the current network and set it to **Private**. The firewall rule does not apply on **Public** networks.
 - Disable AP/client isolation on the router if devices cannot see each other.
 - Try the URL shown on the dashboard in the phone browser (typed carefully).
 - Temporarily pause VPN software on phone or PC.

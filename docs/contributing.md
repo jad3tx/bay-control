@@ -7,7 +7,7 @@ Bay Control is MIT-licensed. PRs welcome.
 ```powershell
 dotnet run --project host
 # open the QR URL on a phone on the same Wi‑Fi
-dotnet test
+dotnet test tests
 ```
 
 End-user install docs live in [install.md](install.md) and [troubleshoot.md](troubleshoot.md). Keep those accurate when you change pairing, ports, or firewall behavior.

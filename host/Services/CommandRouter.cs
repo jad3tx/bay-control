@@ -209,36 +209,28 @@ public sealed class CommandRouter(
         }
 
         var focusState = focus.GetState();
-        profile = focusState.Profile;
-
-        if (profile is null)
+        if (focusState.Profile is not null && profiles.IsSimProcess(focusState.ProcessName))
         {
-            // Browser may be focused after a tap — still find a running sim profile window.
-            if (!WindowFocus.TryFocusSim(profiles, out _, out var detail))
-            {
-                reason = "Paused — sim not focused";
-                return false;
-            }
-
-            // Re-evaluate after focus steal.
-            focusState = focus.GetState();
-            profile = focusState.Profile ?? profiles.Profiles.Values.FirstOrDefault();
-            reason = profile is null ? detail : $"Controlling: {profile.DisplayName}";
-            return profile is not null;
+            profile = focusState.Profile;
+            reason = $"Controlling: {profile.DisplayName}";
+            return true;
         }
 
-        if (!WindowFocus.TryFocusProfile(profile, out _, out var focusDetail))
+        if (WindowFocus.FindSim(profiles.InPriorityOrder()) is not { } sim)
         {
-            // Fall back to whatever is already focused if title matched earlier.
-            if (!focusState.IsSimFocused)
-            {
-                reason = "Paused — sim not focused";
-                return false;
-            }
+            reason = "Paused — sim not focused";
+            return false;
         }
 
+        if (!WindowFocus.BringToFront(sim.Hwnd))
+        {
+            reason = $"Windows did not let Bay Control switch to {sim.Profile.DisplayName}. " +
+                     "If it runs as administrator, run Bay Control as administrator too.";
+            return false;
+        }
+
+        profile = profiles.Resolve(sim.Profile);
         reason = $"Controlling: {profile.DisplayName}";
-        _ = focusDetail;
         return true;
     }
 
